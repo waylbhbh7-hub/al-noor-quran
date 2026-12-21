@@ -1,0 +1,6 @@
+{
+  "name": "تطبيق النور | القرآن الكريم والأذكار والمواقيت",
+  "description": "تطبيق إسلامي شامل لتصفح صفحات مصحف المدينة المنورة مع الاستماع والتفسير، وأذكار المسلم اليومية مع سبحة تفاعلية، ومواقيت الصلاة والقبلة بطابع المخطوطات الدافئ.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

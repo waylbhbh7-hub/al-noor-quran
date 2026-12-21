@@ -1,0 +1,268 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Tajawal', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-quran: 'Amiri Quran', 'Amiri', serif;
+  --font-naskh: 'Noto Naskh Arabic', 'Amiri', serif;
+  --font-amiri: 'Amiri', serif;
+}
+
+/* ============================================================
+   Global Theme Tokens (Parchment · White · Dark · iOS Glass)
+   ============================================================ */
+:root,
+.theme-parchment {
+  --app-bg: #FAF7F2;
+  --app-text: #24201D;
+  --app-text-secondary: #5A4D3B;
+  --app-text-muted: #7A6C58;
+  --app-surface: #FAF6EE;
+  --app-surface-elevated: #FFFFFF;
+  --app-surface-subtle: #F2EBDC;
+  --app-border: #E3D8C2;
+  --app-accent: #8C6819;
+  --app-accent-soft: #F2E8D3;
+  --glass-bar-bg: rgba(250, 247, 242, 0.78);
+  --glass-bar-border: rgba(213, 199, 170, 0.55);
+  --glass-sheet-bg: rgba(252, 249, 244, 0.84);
+  --glass-sheet-border: rgba(255, 255, 255, 0.72);
+  --glass-specular: rgba(255, 255, 255, 0.85);
+}
+
+.theme-white {
+  --app-bg: #F8FAFC;
+  --app-text: #0F172A;
+  --app-text-secondary: #334155;
+  --app-text-muted: #64748B;
+  --app-surface: #FFFFFF;
+  --app-surface-elevated: #FFFFFF;
+  --app-surface-subtle: #F1F5F9;
+  --app-border: #E2E8F0;
+  --app-accent: #8C6819;
+  --app-accent-soft: #FEF3C7;
+  --glass-bar-bg: rgba(255, 255, 255, 0.76);
+  --glass-bar-border: rgba(226, 232, 240, 0.75);
+  --glass-sheet-bg: rgba(255, 255, 255, 0.85);
+  --glass-sheet-border: rgba(255, 255, 255, 0.9);
+  --glass-specular: rgba(255, 255, 255, 0.95);
+}
+
+.theme-dark {
+  --app-bg: #121215;
+  --app-text: #F4F4F5;
+  --app-text-secondary: #D4D4D8;
+  --app-text-muted: #A1A1AA;
+  --app-surface: #1C1C20;
+  --app-surface-elevated: #242429;
+  --app-surface-subtle: #27272D;
+  --app-border: #32323A;
+  --app-accent: #EAB308;
+  --app-accent-soft: rgba(234, 179, 8, 0.16);
+  --glass-bar-bg: rgba(22, 22, 26, 0.76);
+  --glass-bar-border: rgba(255, 255, 255, 0.12);
+  --glass-sheet-bg: rgba(28, 28, 34, 0.82);
+  --glass-sheet-border: rgba(255, 255, 255, 0.14);
+  --glass-specular: rgba(255, 255, 255, 0.18);
+}
+
+.theme-glass {
+  --app-bg: #07101C;
+  --app-text: #F8FAFC;
+  --app-text-secondary: #E2E8F0;
+  --app-text-muted: #CBD5E1;
+  --app-surface: rgba(255, 255, 255, 0.10);
+  --app-surface-elevated: rgba(255, 255, 255, 0.15);
+  --app-surface-subtle: rgba(255, 255, 255, 0.08);
+  --app-border: rgba(255, 255, 255, 0.22);
+  --app-accent: #FCD34D;
+  --app-accent-soft: rgba(252, 211, 77, 0.20);
+  --glass-bar-bg: rgba(16, 26, 42, 0.56);
+  --glass-bar-border: rgba(255, 255, 255, 0.24);
+  --glass-sheet-bg: rgba(18, 30, 48, 0.62);
+  --glass-sheet-border: rgba(255, 255, 255, 0.28);
+  --glass-specular: rgba(255, 255, 255, 0.42);
+}
+
+body {
+  background-color: var(--app-bg);
+  color: var(--app-text);
+  transition: background-color 220ms ease, color 220ms ease;
+}
+
+/* ============================================================
+   iOS / iPhone Liquid Glass Surfaces
+   ============================================================ */
+.ios-glass-menus .ios-glass-bar {
+  background: var(--glass-bar-bg);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  border-color: var(--glass-bar-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    0 8px 30px rgba(0, 0, 0, 0.08);
+}
+
+.theme-glass .ios-glass-bar,
+.theme-dark.ios-glass-menus .ios-glass-bar {
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    0 12px 36px rgba(0, 0, 0, 0.36);
+}
+
+.ios-glass-menus .ios-glass-dock {
+  background: var(--glass-bar-bg);
+  backdrop-filter: blur(30px) saturate(210%);
+  -webkit-backdrop-filter: blur(30px) saturate(210%);
+  border: 1px solid var(--glass-bar-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    0 12px 38px rgba(0, 0, 0, 0.16);
+}
+
+.ios-glass-sheet {
+  background: var(--glass-sheet-bg);
+  backdrop-filter: blur(34px) saturate(200%);
+  -webkit-backdrop-filter: blur(34px) saturate(200%);
+  border: 1px solid var(--glass-sheet-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    0 24px 60px rgba(0, 0, 0, 0.28);
+}
+
+.theme-glass .ios-glass-card,
+.glass-card-surface {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.07) 55%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    0 14px 36px rgba(2, 8, 23, 0.35);
+}
+
+.ios-glass-tile {
+  background: rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease, border-color 160ms ease;
+}
+
+.ios-glass-tile:hover {
+  background: rgba(255, 255, 255, 0.19);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.ios-glass-tile:active {
+  transform: scale(0.96);
+}
+
+/* Light-theme frosted glass menu surface (Control Center & Popovers on Light/Parchment) */
+.theme-parchment .ios-glass-tile,
+.theme-white .ios-glass-tile {
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 4px 16px rgba(45, 36, 22, 0.06);
+}
+
+.theme-parchment .ios-glass-tile:hover,
+.theme-white .ios-glass-tile:hover {
+  background: rgba(255, 255, 255, 0.86);
+}
+
+/* Semantic Theme Card Helpers */
+.themed-card {
+  background-color: var(--app-surface);
+  border-color: var(--app-border);
+  color: var(--app-text);
+}
+
+.theme-glass .themed-card {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.15) 0%,
+    rgba(255, 255, 255, 0.07) 100%
+  );
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 12px 32px rgba(0, 0, 0, 0.3);
+}
+
+.themed-subcard {
+  background-color: var(--app-surface-elevated);
+  border-color: var(--app-border);
+  color: var(--app-text);
+}
+
+.theme-glass .themed-subcard {
+  background: rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.themed-input {
+  background-color: var(--app-surface-elevated);
+  border-color: var(--app-border);
+  color: var(--app-text);
+}
+
+.theme-glass .themed-input {
+  background: rgba(15, 23, 42, 0.45);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #F8FAFC;
+}
+
+.theme-glass .themed-input option {
+  background-color: #0F172A;
+  color: #F8FAFC;
+}
+
+.theme-dark .themed-input option {
+  background-color: #1C1C20;
+  color: #F4F4F5;
+}
+
+/* Full Liquid Glass Ambient Wallpaper Mesh */
+.glass-wallpaper-mesh {
+  background:
+    radial-gradient(circle at 15% 15%, rgba(20, 184, 166, 0.42) 0%, transparent 45%),
+    radial-gradient(circle at 85% 20%, rgba(59, 130, 246, 0.38) 0%, transparent 48%),
+    radial-gradient(circle at 50% 55%, rgba(212, 175, 55, 0.18) 0%, transparent 50%),
+    radial-gradient(circle at 80% 85%, rgba(16, 185, 129, 0.34) 0%, transparent 46%),
+    radial-gradient(circle at 18% 82%, rgba(99, 102, 241, 0.34) 0%, transparent 45%),
+    linear-gradient(155deg, #06101E 0%, #0B192C 45%, #071A24 100%);
+}
+
+/* Safe area padding & scrollbar utilities */
+.pb-safe {
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
