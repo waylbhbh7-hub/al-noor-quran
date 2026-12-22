@@ -89,9 +89,23 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,json}'],
-          navigateFallbackDenylist: [/^\/api\//, /\.apk(\?.*)?$/i],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,json,mp3}'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/audio\//, /\.apk(\?.*)?$/i, /\.mp3(\?.*)?$/i],
           runtimeCaching: [
+            {
+              urlPattern: /\/audio\/.*\.mp3$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'local-adhan-audio-cache',
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

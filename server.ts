@@ -108,6 +108,32 @@ app.get('/AlNoor-Quran-v2.5.0.apk', (_req: Request, res: Response) => {
   serveApkFile(res, 'AlNoor-Quran-v2.6.0.apk');
 });
 
+// Serve bundled offline Adhan MP3 assets reliably in both dev and production
+app.use(
+  '/audio',
+  express.static(path.resolve(__dirname, 'public/audio'), {
+    setHeaders: (res, filePath) => {
+      if (filePath.toLowerCase().endsWith('.mp3')) {
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    },
+  })
+);
+app.use(
+  '/audio',
+  express.static(path.resolve(__dirname, 'dist/audio'), {
+    setHeaders: (res, filePath) => {
+      if (filePath.toLowerCase().endsWith('.mp3')) {
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    },
+  })
+);
+
 // Strict allow-list validator for mp3quran audio URLs (prevents arbitrary URL proxying)
 function isAllowedAudioUrl(rawUrl: string): URL | null {
   try {

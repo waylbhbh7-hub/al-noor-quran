@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Sparkles,
+  Smartphone,
 } from 'lucide-react';
 import { DAILY_REFLECTIONS } from '../data/dailyReflections';
 import { POPULAR_CITIES, calculatePrayerTimes, getHijriDate } from '../utils/prayerTimes';
@@ -20,10 +21,12 @@ import { useLanguage } from '../context/LanguageContext';
 interface HomeWidgetsBannerProps {
   onNavigateTab: (tab: AppTab) => void;
   onJumpToQuranPage: (page: number) => void;
+  onOpenWidgetModal?: () => void;
 }
 
 export const HomeWidgetsBanner: React.FC<HomeWidgetsBannerProps> = ({
   onNavigateTab,
+  onOpenWidgetModal,
 }) => {
   const { themeMode, glassMenus, isDarkSurface } = useTheme();
   const { t, language } = useLanguage();
@@ -141,7 +144,26 @@ export const HomeWidgetsBanner: React.FC<HomeWidgetsBannerProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {onOpenWidgetModal && (
+              <button
+                onClick={onOpenWidgetModal}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                  isGlassActive
+                    ? isDarkSurface
+                      ? 'ios-glass-tile text-amber-200'
+                      : 'ios-glass-tile text-[#8C6819]'
+                    : isDarkSurface
+                      ? 'bg-amber-400/20 hover:bg-amber-400/30 text-amber-200'
+                      : 'bg-[#E8D8B8] hover:bg-[#DEC99F] text-[#6B4E10]'
+                }`}
+                title="ودجيت الهاتف وخلفية شاشة القفل"
+              >
+                <Smartphone className="w-3 h-3" />
+                <span>ودجيت الهاتف</span>
+              </button>
+            )}
+
             <button
               onClick={handleEnableNotifications}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${

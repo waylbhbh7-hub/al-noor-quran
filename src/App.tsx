@@ -10,6 +10,8 @@ import { QiblaCompass } from './components/QiblaCompass';
 import { SettingsSection } from './components/SettingsSection';
 import { DeviceWidgetModal } from './components/DeviceWidgetModal';
 import { StandaloneWidgetView } from './components/StandaloneWidgetView';
+import { HomeWidgetsBanner } from './components/HomeWidgetsBanner';
+import { AdhanAlertBanner } from './components/AdhanAlertBanner';
 import { OfflineManagerModal } from './components/OfflineManagerModal';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { ApkDownloadModal } from './components/ApkDownloadModal';
@@ -19,6 +21,7 @@ import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { initOfflineQuran } from './utils/offlineQuranDB';
 import { triggerApkDownload } from './utils/apkDownload';
+import { startAdhanScheduler } from './utils/adhanScheduler';
 import { WifiOff, Smartphone, ShieldCheck, HardDrive, SlidersHorizontal } from 'lucide-react';
 import { SURAHS } from './data/surahs';
 
@@ -62,6 +65,11 @@ function AppShell() {
   // Pre-load all 604 pages of the Holy Quran completely offline on initial app start
   useEffect(() => {
     initOfflineQuran().catch(err => console.warn('Offline bundle pre-cache:', err));
+  }, []);
+
+  // Run global Adhan reminder & background notification scheduler on every tab
+  useEffect(() => {
+    return startAdhanScheduler();
   }, []);
 
   // Store last scroll position for each tab so user returns to the exact location they left
@@ -250,6 +258,9 @@ function AppShell() {
           onOpenControlCenter={() => setShowControlCenter(true)}
         />
 
+        {/* Global Adhan & Pre-Prayer Reminder Alert Banner */}
+        <AdhanAlertBanner />
+
         {/* Main App Views */}
         <main className="flex-1">
           <div
@@ -257,6 +268,14 @@ function AppShell() {
             className={activeTab === 'quran' ? 'block' : 'hidden'}
             style={{ display: activeTab === 'quran' ? 'block' : 'none' }}
           >
+            <HomeWidgetsBanner
+              onNavigateTab={handleTabChange}
+              onJumpToQuranPage={(page) => {
+                localStorage.setItem('alnoor_last_page', page.toString());
+                handleTabChange('quran');
+              }}
+              onOpenWidgetModal={() => setShowDeviceWidgetModal(true)}
+            />
             <QuranViewer onOpenOfflineManager={() => setShowOfflineManagerModal(true)} />
           </div>
           <div

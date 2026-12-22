@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Clock,
   Calendar,
@@ -10,43 +10,30 @@ import {
   Volume2,
   Play,
   Pause,
+  Bell,
+  BellRing,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import { POPULAR_CITIES, calculatePrayerTimes, getHijriDate } from '../utils/prayerTimes';
 import { EGYPT_GOVERNORATES } from '../data/egyptGovernorates';
 import { CityLocation } from '../types';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
-
-interface AdhanTrack {
-  id: string;
-  name: string;
-  narrator: string;
-  audioUrl: string;
-}
-
-const ADHAN_TRACKS: AdhanTrack[] = [
-  {
-    id: 'rifat',
-    name: 'أذان الشيخ محمد رفعت',
-    narrator: 'إذاعة القرآن الكريم - القاهرة (التراث المصري)',
-    audioUrl:
-      'https://cdn.jsdelivr.net/gh/Kiwifu/adhan-mp3@main/Muhammad_Refaat_-_Cairo_(%D9%85%D8%AD%D9%85%D8%AF_%D8%B1%D9%81%D8%B9%D8%AA_-_%D8%A7%D9%84%D9%82%D8%A7%D9%87%D8%B1%D8%A9).mp3',
-  },
-  {
-    id: 'abdulbasit',
-    name: 'أذان الشيخ عبد الباسط عبد الصمد',
-    narrator: 'تسجيل نادر ومؤثر من مصر',
-    audioUrl:
-      'https://cdn.jsdelivr.net/gh/Kiwifu/adhan-mp3@main/Abdulbasit_Abdusamad_1_-_Egypt_(%D8%B9%D8%A8%D8%AF_%D8%A7%D9%84%D8%A8%D8%A7%D8%B3%D8%B7_%D8%B9%D8%A8%D8%AF_%D8%A7%D9%84%D8%B5%D9%85%D8%AF_-_%D9%85%D8%B5%D8%B1).mp3',
-  },
-  {
-    id: 'makkah',
-    name: 'أذان الحرم المكي الشريف',
-    narrator: 'الشيخ علي بن أحمد ملا - المسجد الحرام بمكة المكرمة',
-    audioUrl:
-      'https://cdn.jsdelivr.net/gh/Kiwifu/adhan-mp3@main/Ali_Ibn_Ahmad_Mala_1_-_Al_Haram_Al_Maki_(%D8%B9%D9%84%D9%8A_%D8%A8%D9%86_%D8%A3%D8%AD%D9%85%D8%AF_%D9%85%D9%84%D8%A7_-_%D8%A7%D9%84%D8%AD%D8%B1%D9%85_%D8%A7%D9%84%D9%85%D9%83%D9%8A).mp3',
-  },
-];
+import {
+  ADHAN_TRACKS,
+  AdhanPrayerId,
+  AdhanReminderSettings,
+  getAdhanTrackById,
+  loadAdhanReminderSettings,
+  playAdhanAudio,
+  requestAdhanNotificationPermission,
+  saveAdhanReminderSettings,
+  stopAdhanAudio,
+  subscribeAdhanState,
+  triggerTestAdhanAlert,
+  unlockAdhanAudio,
+} from '../utils/adhanScheduler';
 
 export const PrayerTimesSection: React.FC = () => {
   const { themeMode, isDarkSurface } = useTheme();
@@ -68,17 +55,34 @@ export const PrayerTimesSection: React.FC = () => {
   const [locationError, setLocationError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
 
-  const [selectedAdhanId, setSelectedAdhanId] = useState<string>('rifat');
+  const [reminderSettings, setReminderSettings] = useState<AdhanReminderSettings>(() =>
+    loadAdhanReminderSettings()
+  );
+  const [selectedAdhanId, setSelectedAdhanId] = useState<string>(
+    () => loadAdhanReminderSettings().selectedAdhanId
+  );
   const [isPlayingAdhan, setIsPlayingAdhan] = useState<boolean>(false);
   const [isLoadingAdhan, setIsLoadingAdhan] = useState<boolean>(false);
   const [adhanError, setAdhanError] = useState<string | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [reminderFeedback, setReminderFeedback] = useState<string | null>(null);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+  });
 
   useEffect(() => {
     const interval = setInterval(() => {
       setCurrentTime(new Date());
     }, 1000);
     return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    return subscribeAdhanState((s) => {
+      setIsPlayingAdhan(s.isPlaying);
+      setIsLoadingAdhan(s.isLoading);
+      setAdhanError(s.error);
+    });
   }, []);
 
   useEffect(() => {
@@ -153,69 +157,66 @@ export const PrayerTimesSection: React.FC = () => {
     }
   };
 
-  const currentAdhan = ADHAN_TRACKS.find(t => t.id === selectedAdhanId) || ADHAN_TRACKS[0];
+  const currentAdhan = getAdhanTrackById(selectedAdhanId);
+
+  const updateReminderSettings = (patch: Partial<AdhanReminderSettings>) => {
+    const updated: AdhanReminderSettings = {
+      ...reminderSettings,
+      ...patch,
+      enabledPrayers: patch.enabledPrayers
+        ? { ...patch.enabledPrayers }
+        : { ...reminderSettings.enabledPrayers },
+    };
+    setReminderSettings(updated);
+    saveAdhanReminderSettings(updated);
+  };
+
+  const handleToggleReminders = async () => {
+    setReminderFeedback(null);
+    if (!reminderSettings.enabled) {
+      unlockAdhanAudio();
+      const perm = await requestAdhanNotificationPermission();
+      setNotifPerm(perm);
+      updateReminderSettings({ enabled: true });
+      if (perm === 'granted') {
+        setReminderFeedback('تم تفعيل تذكير الأذان والإشعارات وتشغيل الصوت في الخلفية بنجاح.');
+      } else if (perm === 'denied') {
+        setReminderFeedback('تم تفعيل التنبيه داخل التطبيق. لإشعارات شريط الهاتف اسمح بالإشعارات من إعدادات المتصفح/الهاتف.');
+      } else {
+        setReminderFeedback('تم تفعيل تذكير الأذان وتشغيله أثناء عمل التطبيق.');
+      }
+    } else {
+      updateReminderSettings({ enabled: false });
+      setReminderFeedback('تم إيقاف تذكير الأذان التلقائي.');
+    }
+  };
+
+  const handleTestAdhanAndNotification = async () => {
+    setReminderFeedback(null);
+    unlockAdhanAudio();
+    const perm = await requestAdhanNotificationPermission();
+    setNotifPerm(perm);
+    const { notified, played } = await triggerTestAdhanAlert(selectedAdhanId);
+    if (notified && played) {
+      setReminderFeedback('تم إرسال الإشعار وتشغيل الأذان بنجاح! يمكنك إيقافه من الزر بالأعلى.');
+    } else if (played) {
+      setReminderFeedback('تم تشغيل صوت الأذان بنجاح (ولظهور إشعار الهاتف تأكد من السماح بإذن الإشعارات).');
+    } else {
+      setReminderFeedback('تمت تجربة التنبيه. تأكد من رفع الصوت والسماح بالتشغيل التلقائي.');
+    }
+  };
 
   const toggleAdhanPlayback = async () => {
-    const audio = audioRef.current;
-    if (!audio) return;
     setAdhanError(null);
     if (isPlayingAdhan) {
-      audio.pause();
-      setIsPlayingAdhan(false);
+      stopAdhanAudio();
       return;
     }
-
-    try {
-      setIsLoadingAdhan(true);
-      if (audio.src !== currentAdhan.audioUrl) {
-        audio.src = currentAdhan.audioUrl;
-        audio.load();
-      } else if (audio.error) {
-        audio.load();
-      }
-      await audio.play();
-      setIsPlayingAdhan(true);
-    } catch (err) {
-      console.warn('Adhan playback error:', err);
-      setIsPlayingAdhan(false);
-      setAdhanError(
-        language === 'en'
-          ? 'Could not play the Adhan audio. Check your internet connection and try again.'
-          : language === 'fr'
-            ? 'Impossible de lire l’audio de l’Adhan. Vérifiez votre connexion.'
-            : language === 'ur'
-              ? 'اذان کی آواز نہیں چل سکی۔ انٹرنیٹ کنکشن چیک کریں۔'
-              : 'تعذّر تشغيل ملف الأذان حالياً. تأكد من الاتصال بالإنترنت ثم حاول مرة أخرى.'
-      );
-    } finally {
-      setIsLoadingAdhan(false);
-    }
+    await playAdhanAudio(selectedAdhanId, currentAdhan.name);
   };
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 select-text">
-      <audio
-        key={currentAdhan.audioUrl}
-        ref={audioRef}
-        src={currentAdhan.audioUrl}
-        preload="metadata"
-        onEnded={() => setIsPlayingAdhan(false)}
-        onPause={() => setIsPlayingAdhan(false)}
-        onPlay={() => {
-          setIsPlayingAdhan(true);
-          setIsLoadingAdhan(false);
-          setAdhanError(null);
-        }}
-        onError={() => {
-          setIsPlayingAdhan(false);
-          setIsLoadingAdhan(false);
-          setAdhanError(
-            language === 'en'
-              ? 'Failed to load Adhan audio file.'
-              : 'تعذّر تحميل ملف صوت الأذان من المصدر.'
-          );
-        }}
-      />
 
       {/* Top Banner & Date Info */}
       <div
@@ -493,11 +494,10 @@ export const PrayerTimesSection: React.FC = () => {
             <select
               value={selectedAdhanId}
               onChange={(e) => {
-                if (audioRef.current) {
-                  audioRef.current.pause();
-                }
-                setSelectedAdhanId(e.target.value);
-                setIsPlayingAdhan(false);
+                const nextId = e.target.value;
+                stopAdhanAudio();
+                setSelectedAdhanId(nextId);
+                updateReminderSettings({ selectedAdhanId: nextId });
                 setAdhanError(null);
               }}
               className={`text-xs rounded-xl px-2.5 py-2 focus:outline-hidden cursor-pointer flex-1 sm:flex-initial border ${
@@ -547,6 +547,192 @@ export const PrayerTimesSection: React.FC = () => {
             {adhanError}
           </p>
         )}
+      </div>
+
+      {/* Adhan Background Reminder & Mobile Notification Card */}
+      <div
+        className={`p-4 sm:p-5 border rounded-2xl shadow-xs mb-6 space-y-4 ${
+          themeMode === 'glass'
+            ? 'themed-card'
+            : themeMode === 'dark'
+              ? 'bg-[#1D1D22] border-zinc-800'
+              : themeMode === 'white'
+                ? 'bg-white border-slate-200'
+                : 'bg-[#FAF5EA] border-[#DFCFA8]'
+        }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                reminderSettings.enabled
+                  ? 'bg-emerald-500/20 text-emerald-500 border border-emerald-400/35'
+                  : isDarkSurface
+                    ? 'bg-zinc-800 text-amber-300'
+                    : 'bg-[#EAE0CA] text-[#8C6819]'
+              }`}
+            >
+              {reminderSettings.enabled ? <BellRing className="w-5 h-5" /> : <Bell className="w-5 h-5" />}
+            </div>
+            <div>
+              <h4 className={`text-xs sm:text-sm font-bold ${isDarkSurface ? 'text-white' : 'text-[#2E2820]'}`}>
+                تذكير الأذان والإشعارات في الخلفية
+              </h4>
+              <p className={`text-[11px] ${isDarkSurface ? 'text-slate-300' : 'text-[#7A6C58]'}`}>
+                إشعار تلقائي على الهاتف + تشغيل صوت الأذان أوفلاين فور دخول الوقت
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={handleToggleReminders}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+              reminderSettings.enabled
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                : isDarkSurface
+                  ? 'bg-amber-400/25 hover:bg-amber-400/35 text-amber-100 border border-amber-300/40'
+                  : 'bg-[#8C6819] hover:bg-[#725310] text-white'
+            }`}
+          >
+            {reminderSettings.enabled ? 'مفعّل — إيقاف' : 'تفعيل الأذان والإشعارات'}
+          </button>
+        </div>
+
+        {/* Options Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          {/* Pre-Adhan Reminder Time */}
+          <div
+            className={`p-3 rounded-xl border space-y-2 ${
+              isDarkSurface ? 'bg-white/5 border-white/10' : 'bg-white border-[#E3D9C3]'
+            }`}
+          >
+            <span className={`font-bold block ${isDarkSurface ? 'text-slate-200' : 'text-[#3D3325]'}`}>
+              التذكير قبل موعد الأذان:
+            </span>
+            <div className="grid grid-cols-4 gap-1.5">
+              {([0, 5, 10, 15] as const).map((mins) => (
+                <button
+                  key={mins}
+                  onClick={() => updateReminderSettings({ preReminderMinutes: mins })}
+                  className={`py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                    reminderSettings.preReminderMinutes === mins
+                      ? isDarkSurface
+                        ? 'bg-amber-400/25 border-amber-300/60 text-amber-100'
+                        : 'bg-[#EFE3C8] border-[#8C6819] text-[#8C6819]'
+                      : isDarkSurface
+                        ? 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                        : 'bg-[#FAF7F2] border-[#DFCFA8] text-[#6B5E4C]'
+                  }`}
+                >
+                  {mins === 0 ? 'بدون' : `${mins} د`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Sound Toggle & Test Button */}
+          <div
+            className={`p-3 rounded-xl border flex flex-col justify-between gap-2 ${
+              isDarkSurface ? 'bg-white/5 border-white/10' : 'bg-white border-[#E3D9C3]'
+            }`}
+          >
+            <label className="flex items-center justify-between cursor-pointer gap-2">
+              <span className={`font-bold ${isDarkSurface ? 'text-slate-200' : 'text-[#3D3325]'}`}>
+                تشغيل صوت الأذان تلقائياً بالخلفية
+              </span>
+              <input
+                type="checkbox"
+                checked={reminderSettings.playSound}
+                onChange={(e) => {
+                  if (e.target.checked) unlockAdhanAudio();
+                  updateReminderSettings({ playSound: e.target.checked });
+                }}
+                className="w-4 h-4 accent-[#8C6819] cursor-pointer"
+              />
+            </label>
+            <button
+              onClick={handleTestAdhanAndNotification}
+              className={`w-full py-1.5 rounded-lg text-[11px] font-bold border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                isDarkSurface
+                  ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/40 text-emerald-200'
+                  : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+              }`}
+            >
+              <BellRing className="w-3.5 h-3.5" />
+              <span>تجربة الإشعار والأذان الآن</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Per-Prayer Toggles */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: 'fajr', label: 'الفجر' },
+              { id: 'dhuhr', label: 'الظهر' },
+              { id: 'asr', label: 'العصر' },
+              { id: 'maghrib', label: 'المغرب' },
+              { id: 'isha', label: 'العشاء' },
+            ] as { id: AdhanPrayerId; label: string }[]
+          ).map((pr) => {
+            const active = reminderSettings.enabledPrayers[pr.id];
+            return (
+              <button
+                key={pr.id}
+                onClick={() =>
+                  updateReminderSettings({
+                    enabledPrayers: {
+                      ...reminderSettings.enabledPrayers,
+                      [pr.id]: !active,
+                    },
+                  })
+                }
+                className={`px-3 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
+                  active
+                    ? isDarkSurface
+                      ? 'bg-amber-400/20 border-amber-300/50 text-amber-100'
+                      : 'bg-[#EFE3C8] border-[#C59B27] text-[#6B4E10]'
+                    : isDarkSurface
+                      ? 'bg-white/5 border-white/10 text-slate-400 line-through'
+                      : 'bg-white border-[#E3D9C3] text-[#9A8C78] line-through'
+                }`}
+              >
+                {pr.label}
+              </button>
+            );
+          })}
+          <span className={`text-[10px] mr-auto ${isDarkSurface ? 'text-slate-400' : 'text-[#7A6C58]'}`}>
+            حالة الإشعارات:{' '}
+            {notifPerm === 'granted'
+              ? 'مسموح ✅'
+              : notifPerm === 'denied'
+                ? 'مرفوض (اسمح من إعدادات الهاتف)'
+                : notifPerm === 'unsupported'
+                  ? 'غير مدعوم'
+                  : 'لم يُطلب بعد'}
+          </span>
+        </div>
+
+        {reminderFeedback && (
+          <div
+            className={`p-2.5 rounded-xl border text-[11px] flex items-center gap-2 ${
+              isDarkSurface
+                ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-100'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}
+          >
+            {notifPerm === 'denied' ? (
+              <AlertCircle className="w-4 h-4 shrink-0 text-amber-400" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500" />
+            )}
+            <span>{reminderFeedback}</span>
+          </div>
+        )}
+
+        <p className={`text-[10px] leading-relaxed ${isDarkSurface ? 'text-slate-400' : 'text-[#7A6C58]'}`}>
+          ملاحظة: يعمل صوت الأذان والإشعارات في الخلفية وأثناء قفل الشاشة ما دام التطبيق أو المتصفح مفتوحاً في الخلفية، ومع ذلك قد تمنع بعض أنظمة الهاتف الإشعارات عند إغلاق التطبيق تماماً من الذاكرة.
+        </p>
       </div>
 
       {/* Egyptian General Authority of Survey Note */}

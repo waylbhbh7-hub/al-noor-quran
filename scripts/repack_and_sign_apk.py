@@ -101,11 +101,14 @@ def rewrite_html_for_webview(html_bytes: bytes) -> bytes:
 
 
 def rewrite_js_for_webview(js_bytes: bytes) -> bytes:
-    """Make bundled local /data/quran_pages.json fetch relative inside file:// WebView."""
+    """Make bundled local data and audio fetches relative inside file:// WebView."""
     js = js_bytes.decode('utf-8')
     js = js.replace('"/data/quran_pages.json"', '"./data/quran_pages.json"')
     js = js.replace("'/data/quran_pages.json'", "'./data/quran_pages.json'")
     js = js.replace('`/data/quran_pages.json`', '`./data/quran_pages.json`')
+    js = js.replace('"/audio/adhan-', '"./audio/adhan-')
+    js = js.replace("'/audio/adhan-", "'./audio/adhan-")
+    js = js.replace('`/audio/adhan-', '`./audio/adhan-')
     return js.encode('utf-8')
 
 
@@ -270,7 +273,9 @@ def collect_entries() -> list[tuple[str, bytes, int]]:
                 data = rewrite_html_for_webview(data)
             elif rel_path.startswith('assets/') and rel_path.endswith('.js'):
                 data = rewrite_js_for_webview(data)
-            entries.append((arcname, data, zipfile.ZIP_DEFLATED))
+            # Store MP3 files uncompressed (4-byte aligned) so Android WebView can play them reliably
+            compress = zipfile.ZIP_STORED if lower.endswith('.mp3') else zipfile.ZIP_DEFLATED
+            entries.append((arcname, data, compress))
 
     # Deterministic order: AndroidManifest.xml first, resources.arsc kept cleanly aligned, sorted others
     entries.sort(key=lambda e: (0 if e[0] == 'AndroidManifest.xml' else 1 if e[0] != 'resources.arsc' else 2, e[0]))

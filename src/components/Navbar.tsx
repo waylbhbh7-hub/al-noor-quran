@@ -162,11 +162,11 @@ export const Navbar: React.FC<NavbarProps> = ({
         {onOpenDeviceWidgetModal && (
           <button
             onClick={onOpenDeviceWidgetModal}
-            className={`hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${getSecondaryActionClass()}`}
+            className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${getSecondaryActionClass()}`}
             title={t.widget}
           >
             <Smartphone className="w-3.5 h-3.5" />
-            <span>{t.widget}</span>
+            <span className="hidden xl:inline">{t.widget}</span>
           </button>
         )}
         <PWAInstallButton variant="navbar" />
