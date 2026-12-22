@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   Smartphone,
-  Layers,
   Image as ImageIcon,
   Download,
   Share2,
@@ -12,9 +11,12 @@ import {
   BookOpen,
   Moon,
   Flame,
-  ArrowRight,
   ExternalLink,
-  Info
+  Info,
+  Copy,
+  Square,
+  PlusSquare,
+  RefreshCw,
 } from 'lucide-react';
 import { DAILY_REFLECTIONS } from '../data/dailyReflections';
 import { calculatePrayerTimes, getHijriDate } from '../utils/prayerTimes';
@@ -23,15 +25,31 @@ import { loadReadingAnalytics } from '../utils/analytics';
 import { loadKhatmahPlan } from '../utils/khatmah';
 import { CityLocation } from '../types';
 import { useTheme } from '../context/ThemeContext';
+import { usePWAInstall } from '../utils/usePWAInstall';
+import {
+  WidgetType,
+  WallpaperTheme,
+  WidgetImageFormat,
+  WIDGET_META,
+  WIDGET_LIST,
+  renderWidgetImageBlob,
+  downloadBlobSafely,
+  shareWidgetImageBlob,
+  getWidgetAbsoluteUrl,
+} from '../utils/widgetGenerator';
 
 interface DeviceWidgetModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onOpenWidgetStandalone: (type: 'prayer' | 'ayah' | 'azkar' | 'khatmah') => void;
+  onOpenWidgetStandalone: (type: WidgetType) => void;
 }
 
-type WidgetType = 'prayer' | 'ayah' | 'azkar' | 'khatmah';
-type WallpaperTheme = 'midnight' | 'emerald' | 'parchment' | 'obsidian';
+const WIDGET_ICONS: Record<WidgetType, React.ComponentType<{ className?: string }>> = {
+  prayer: Clock,
+  ayah: BookOpen,
+  azkar: Moon,
+  khatmah: Flame,
+};
 
 export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
   isOpen,
@@ -40,13 +58,21 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
 }) => {
   const { themeMode, glassMenus, isDarkSurface } = useTheme();
   const isGlassActive = glassMenus || themeMode === 'glass';
+  const { isInstallable, isIOS, install } = usePWAInstall();
+
   const [selectedWidget, setSelectedWidget] = useState<WidgetType>('prayer');
   const [activeTab, setActiveTab] = useState<'homescreen' | 'wallpaper'>('homescreen');
   const [wallpaperTheme, setWallpaperTheme] = useState<WallpaperTheme>('midnight');
-  const [isGeneratingWallpaper, setIsGeneratingWallpaper] = useState(false);
-  const [downloadSuccess, setDownloadSuccess] = useState(false);
+  const [imageFormat, setImageFormat] = useState<WidgetImageFormat>('wallpaper');
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [downloadSuccess, setDownloadSuccess] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [generatedBlob, setGeneratedBlob] = useState<Blob | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [installFeedback, setInstallFeedback] = useState<string | null>(null);
 
-  const [currentTime] = useState<Date>(new Date());
+  const [currentTime, setCurrentTime] = useState<Date>(() => new Date());
   const [city] = useState<CityLocation>(() => {
     const saved = localStorage.getItem('alnoor_city');
     if (saved) {
@@ -59,8 +85,37 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
     return EGYPT_GOVERNORATES[0];
   });
 
-  const [analytics] = useState(() => loadReadingAnalytics());
-  const [khatmah] = useState(() => loadKhatmahPlan());
+  const analytics = useMemo(() => loadReadingAnalytics(), [isOpen]);
+  const khatmah = useMemo(() => loadKhatmahPlan(), [isOpen]);
+
+  // Refresh clock when modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    setCurrentTime(new Date());
+    setDownloadSuccess(null);
+    setErrorMsg(null);
+    setInstallFeedback(null);
+  }, [isOpen]);
+
+  // Clean up preview object URL when changed or unmounted
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
+  // Reset generated preview when selection changes so user always sees fresh output
+  useEffect(() => {
+    setGeneratedBlob(null);
+    setPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setDownloadSuccess(null);
+    setErrorMsg(null);
+  }, [selectedWidget, wallpaperTheme, imageFormat]);
 
   if (!isOpen) return null;
 
@@ -68,243 +123,117 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
   const hijri = getHijriDate(currentTime);
 
   const nowMs = currentTime.getTime();
-  let nextPrayer = prayers.find(p => p.timestamp > nowMs);
-  if (!nextPrayer) nextPrayer = prayers[0];
+  const nextPrayer = prayers.find((p) => p.timestamp > nowMs) || prayers[0];
 
   const reflectionIndex = (() => {
     const start = new Date(currentTime.getFullYear(), 0, 0);
     const diff = currentTime.getTime() - start.getTime();
-    const oneDay = 1000 * 60 * 60 * 24;
-    return Math.floor(diff / oneDay) % DAILY_REFLECTIONS.length;
+    return Math.floor(diff / 86400000) % DAILY_REFLECTIONS.length;
   })();
   const reflection = DAILY_REFLECTIONS[reflectionIndex] || DAILY_REFLECTIONS[0];
 
-  const currentHour = currentTime.getHours();
-  const isMorning = currentHour >= 4 && currentHour < 15;
+  const isMorning = currentTime.getHours() >= 4 && currentTime.getHours() < 15;
+  const currentOption = WIDGET_META[selectedWidget];
+  const widgetUrl = getWidgetAbsoluteUrl(selectedWidget);
+  const isFileProtocol = typeof window !== 'undefined' && window.location.protocol === 'file:';
 
-  const WIDGET_OPTIONS = [
-    {
-      id: 'prayer' as WidgetType,
-      title: 'ودجيت مواقيت الصلاة وساعة مصر',
-      desc: 'يعرض الصلاة القادمة والعد التنازلي والمواقيت أوفلاين',
-      icon: Clock,
-      color: '#C59B27',
-    },
-    {
-      id: 'ayah' as WidgetType,
-      title: 'ودجيت آية اليوم والتدبر',
-      desc: 'آية كريمة وتدبر يومي حنون يتجدد تلقائياً بدون إنترنت',
-      icon: BookOpen,
-      color: '#059669',
-    },
-    {
-      id: 'azkar' as WidgetType,
-      title: 'ودجيت أذكار الصباح والمساء',
-      desc: 'تذكير ذكي يتكيف مع وقت الصباح والمساء مع الورد',
-      icon: Moon,
-      color: '#7C3AED',
-    },
-    {
-      id: 'khatmah' as WidgetType,
-      title: 'ودجيت الختمة وسلسلة الأيام (Streak)',
-      desc: 'متابعة الورد القرآني ونسبة الختمة والأيام المتتالية',
-      icon: Flame,
-      color: '#D97706',
-    },
-  ];
+  const getFilename = (fmt: WidgetImageFormat) =>
+    fmt === 'wallpaper'
+      ? `alnoor-lockscreen-${selectedWidget}.png`
+      : `alnoor-widget-card-${selectedWidget}.png`;
 
-  // Generate Phone Lock Screen Wallpaper (1080x2400) containing the selected widget
-  const handleGenerateAndDownloadWallpaper = () => {
-    setIsGeneratingWallpaper(true);
-    const canvas = document.createElement('canvas');
-    canvas.width = 1080;
-    canvas.height = 2400; // Standard 9:20 smartphone screen resolution
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      setIsGeneratingWallpaper(false);
-      return;
-    }
-
-    // 1. Wallpaper Background Gradients
-    const grad = ctx.createLinearGradient(0, 0, 1080, 2400);
-    if (wallpaperTheme === 'midnight') {
-      grad.addColorStop(0, '#0F172A');
-      grad.addColorStop(0.5, '#1E293B');
-      grad.addColorStop(1, '#020617');
-    } else if (wallpaperTheme === 'emerald') {
-      grad.addColorStop(0, '#064E3B');
-      grad.addColorStop(0.5, '#042F2E');
-      grad.addColorStop(1, '#022C22');
-    } else if (wallpaperTheme === 'obsidian') {
-      grad.addColorStop(0, '#18181B');
-      grad.addColorStop(0.5, '#09090B');
-      grad.addColorStop(1, '#000000');
-    } else {
-      grad.addColorStop(0, '#FAF6EE');
-      grad.addColorStop(0.5, '#EFE3C9');
-      grad.addColorStop(1, '#DEC79E');
-    }
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 1080, 2400);
-
-    const isLight = wallpaperTheme === 'parchment';
-    const primaryTextColor = isLight ? '#24201D' : '#FFFFFF';
-    const accentColor = isLight ? '#8C6819' : '#F59E0B';
-    const cardBgColor = isLight ? 'rgba(255, 255, 255, 0.75)' : 'rgba(0, 0, 0, 0.45)';
-    const cardBorderColor = isLight ? '#D5C7AA' : 'rgba(255, 255, 255, 0.15)';
-
-    // 2. Lock Screen Clock Position (Top portion)
-    const timeStr = currentTime.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
-    ctx.textAlign = 'center';
-    ctx.font = 'bold 150px "Amiri", sans-serif';
-    ctx.fillStyle = primaryTextColor;
-    ctx.fillText(timeStr, 540, 520);
-
-    // Hijri & Gregorian Date
-    ctx.font = 'bold 42px "Amiri", serif';
-    ctx.fillStyle = accentColor;
-    ctx.fillText(`${hijri.formatted} · ${city.name}`, 540, 600);
-
-    // 3. Middle Embedded Widget Card Box
-    const cardX = 90;
-    const cardY = 850;
-    const cardW = 900;
-    const cardH = 800;
-    const radius = 48;
-
-    // Rounded Card
-    ctx.fillStyle = cardBgColor;
-    ctx.strokeStyle = cardBorderColor;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(cardX, cardY, cardW, cardH, radius);
-    ctx.fill();
-    ctx.stroke();
-
-    // Widget Inner Content
-    if (selectedWidget === 'prayer') {
-      ctx.font = 'bold 44px "Amiri", serif';
-      ctx.fillStyle = accentColor;
-      ctx.fillText('مواقيت الصلاة - الهيئة المصرية للمساحة', 540, cardY + 90);
-
-      ctx.font = 'bold 64px "Amiri", serif';
-      ctx.fillStyle = primaryTextColor;
-      ctx.fillText(`الصلاة القادمة: صلاة ${nextPrayer?.name}`, 540, cardY + 220);
-
-      ctx.font = 'bold 50px monospace';
-      ctx.fillStyle = accentColor;
-      ctx.fillText(`في تمام ${nextPrayer?.timeStr}`, 540, cardY + 310);
-
-      // Grid of prayers
-      const displayPrayers = prayers.filter(p => p.id !== 'sunrise');
-      const startX = 140;
-      const stepX = 160;
-      for (let i = 0; i < displayPrayers.length; i++) {
-        const p = displayPrayers[i];
-        const isNext = p.id === nextPrayer?.id;
-        const px = startX + (i * stepX);
-
-        ctx.font = isNext ? 'bold 36px "Amiri"' : '32px "Amiri"';
-        ctx.fillStyle = isNext ? accentColor : (isLight ? '#5A4F40' : '#A69784');
-        ctx.fillText(p.name, px + 50, cardY + 480);
-
-        ctx.font = isNext ? 'bold 34px monospace' : '30px monospace';
-        ctx.fillText(p.timeStr.split(' ')[0], px + 50, cardY + 540);
-      }
-
-      ctx.font = '32px "Amiri"';
-      ctx.fillStyle = isLight ? '#7A6C58' : '#94A3B8';
-      ctx.fillText('﴿ إِنَّ الصَّلَاةَ كَانَتْ عَلَى الْمُؤْمِنِينَ كِتَابًا مَوْقُوتًا ﴾', 540, cardY + 700);
-    } else if (selectedWidget === 'ayah') {
-      ctx.font = 'bold 44px "Amiri", serif';
-      ctx.fillStyle = accentColor;
-      ctx.fillText('آية اليوم وتدبرها الحنون', 540, cardY + 90);
-
-      // Ayah Text wrapped
-      ctx.font = 'bold 50px "Amiri Quran", "Amiri", serif';
-      ctx.fillStyle = primaryTextColor;
-      ctx.direction = 'rtl';
-
-      const words = reflection.ayahText.split(' ');
-      let line = '';
-      const lines: string[] = [];
-      for (let n = 0; n < words.length; n++) {
-        const testLine = line + words[n] + ' ';
-        if (ctx.measureText(testLine).width > 760 && n > 0) {
-          lines.push(line);
-          line = words[n] + ' ';
-        } else {
-          line = testLine;
-        }
-      }
-      lines.push(line);
-
-      let textY = cardY + 230;
-      for (let i = 0; i < lines.length; i++) {
-        ctx.fillText(`« ${lines[i]} »`, 540, textY + (i * 75));
-      }
-
-      const refY = textY + (lines.length * 75) + 60;
-      ctx.font = 'bold 38px "Amiri", serif';
-      ctx.fillStyle = accentColor;
-      ctx.fillText(`سورة ${reflection.surahName} · آية ${reflection.ayahNumber}`, 540, refY);
-
-      ctx.font = '34px "Amiri", serif';
-      ctx.fillStyle = isLight ? '#5A4F40' : '#CBD5E1';
-      ctx.fillText(reflection.reflection, 540, refY + 80);
-    } else if (selectedWidget === 'azkar') {
-      ctx.font = 'bold 44px "Amiri", serif';
-      ctx.fillStyle = accentColor;
-      ctx.fillText(isMorning ? 'أذكار الصباح المباركة' : 'أذكار المساء المباركة', 540, cardY + 100);
-
-      ctx.font = 'bold 46px "Amiri Quran", "Amiri", serif';
-      ctx.fillStyle = primaryTextColor;
-      ctx.direction = 'rtl';
-      const dhikrText = isMorning
-        ? 'أَصْبَحْنَا وَأَصْبَحَ الْمُلْكُ لِلَّهِ وَالْحَمْدُ لِلَّهِ، لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ'
-        : 'أَمْسَيْنَا وَأَمْسَى الْمُلْكُ لِلَّهِ وَالْحَمْدُ لِلَّهِ، لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ';
-      ctx.fillText(`« ${dhikrText} »`, 540, cardY + 340);
-
-      ctx.font = '36px "Amiri", serif';
-      ctx.fillStyle = accentColor;
-      ctx.fillText('« أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ »', 540, cardY + 540);
-    } else {
-      ctx.font = 'bold 44px "Amiri", serif';
-      ctx.fillStyle = accentColor;
-      ctx.fillText('خطة الختمة وسلسلة الأيام', 540, cardY + 100);
-
-      ctx.font = 'bold 80px monospace';
-      ctx.fillStyle = primaryTextColor;
-      ctx.fillText(`${analytics.currentStreak} يوماً مستمراً`, 540, cardY + 280);
-
-      ctx.font = 'bold 44px "Amiri", serif';
-      ctx.fillStyle = accentColor;
-      ctx.fillText(`وردك اليومي: ${khatmah.targetPagesPerDay} صفحات · الصفحة الحالية: ${khatmah.currentPage}`, 540, cardY + 420);
-    }
-
-    // 4. Bottom App Footer on Wallpaper
-    ctx.font = '32px sans-serif';
-    ctx.fillStyle = isLight ? '#8C7A65' : '#64748B';
-    ctx.fillText('منصة النور والفرقان · يعمل بدون إنترنت', 540, 2250);
-
-    canvas.toBlob((blob) => {
+  const generateCurrentBlob = async (fmt: WidgetImageFormat = imageFormat): Promise<Blob | null> => {
+    setIsGenerating(true);
+    setErrorMsg(null);
+    try {
+      const blob = await renderWidgetImageBlob({
+        widgetType: selectedWidget,
+        theme: wallpaperTheme,
+        format: fmt,
+        currentTime,
+        hijri,
+        city,
+        prayers,
+        nextPrayer,
+        reflection,
+        isMorning,
+        currentStreak: analytics.currentStreak,
+        khatmah,
+      });
       if (!blob) {
-        setIsGeneratingWallpaper(false);
-        return;
+        setErrorMsg('تعذر إنشاء الصورة على هذا المتصفح. جرّب تحديث المتصفح أو المحاولة مرة أخرى.');
+        return null;
       }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `alnoor-lockscreen-widget-${selectedWidget}.png`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setIsGeneratingWallpaper(false);
-      setDownloadSuccess(true);
-      setTimeout(() => setDownloadSuccess(false), 3500);
-    }, 'image/png');
+      if (fmt === imageFormat) {
+        setGeneratedBlob(blob);
+        setPreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return URL.createObjectURL(blob);
+        });
+      }
+      return blob;
+    } catch {
+      setErrorMsg('حدث خطأ أثناء تجهيز صورة الودجيت.');
+      return null;
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
-  const currentOption = WIDGET_OPTIONS.find(o => o.id === selectedWidget) || WIDGET_OPTIONS[0];
+  const handleDownloadImage = async (fmt: WidgetImageFormat = imageFormat) => {
+    const blob = fmt === imageFormat && generatedBlob ? generatedBlob : await generateCurrentBlob(fmt);
+    if (!blob) return;
+
+    const filename = getFilename(fmt);
+    downloadBlobSafely(blob, filename);
+    setDownloadSuccess(
+      fmt === 'wallpaper'
+        ? 'تم بدء تحميل خلفية شاشة القفل! إن لم تُحفظ تلقائياً اضغط مطولاً على المعاينة بالأسفل أو استخدم زر «مشاركة / حفظ».'
+        : 'تم بدء تحميل صورة كارت الودجيت! يمكنك حفظها في المعرض أو استخدامها كصورة ودجيت على الهاتف.'
+    );
+  };
+
+  const handleShareOrSave = async () => {
+    const blob = generatedBlob || (await generateCurrentBlob(imageFormat));
+    if (!blob) return;
+
+    const filename = getFilename(imageFormat);
+    const result = await shareWidgetImageBlob(blob, filename, currentOption.title);
+    if (result === 'shared') {
+      setDownloadSuccess('تم فتح قائمة المشاركة لحفظ الصورة مباشرة في معرض هاتفك.');
+    } else if (result === 'unsupported') {
+      downloadBlobSafely(blob, filename);
+      setDownloadSuccess('متصفحك لا يدعم المشاركة المباشرة للملفات، تم تحميل الصورة مباشرة بدلاً من ذلك.');
+    }
+  };
+
+  const handleCopyWidgetUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(widgetUrl);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2500);
+    } catch {
+      setErrorMsg('تعذر نسخ الرابط تلقائياً.');
+    }
+  };
+
+  const handleDirectInstallShortcut = async () => {
+    if (isInstallable) {
+      const accepted = await install();
+      if (accepted) {
+        setInstallFeedback('تم إرسال طلب تثبيت مصحف النور مع اختصارات الودجيت الأربعة على هاتفك.');
+      } else {
+        setInstallFeedback('تم إلغاء التثبيت. يمكنك فتح وضع الودجيت بالأسفل وتثبيته من قائمة المتصفح.');
+      }
+    } else if (isIOS) {
+      setInstallFeedback('على آيفون: اضغط «فتح الودجيت المصغر» ثم زر المشاركة في Safari واختر «إضافة إلى الصفحة الرئيسية».');
+    } else {
+      setInstallFeedback('اضغط «فتح الودجيت المصغر» بالأسفل، ثم من قائمة المتصفح (⋮) اختر «إضافة إلى الشاشة الرئيسية» ليُثبَّت كاختصار مباشر لهذا الودجيت.');
+    }
+  };
+
+  const canShareFiles =
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   return (
     <div
@@ -345,10 +274,10 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
             </div>
             <div>
               <h3 className={`text-base font-bold ${isDarkSurface ? 'text-white' : 'text-[#2E2820]'}`}>
-                ودجيت شاشة الهاتف الرئيسية والخلفية
+                ودجيت الهاتف وخلفية شاشة القفل
               </h3>
               <p className={`text-[11px] ${isDarkSurface ? 'text-slate-300' : 'text-[#7A6C58]'}`}>
-                تثبيت الودجيت على شاشة الهاتف أو كخلفية بدون إنترنت
+                أضف اختصار ودجيت حي للشاشة الرئيسية أو احفظ كارت وخلفية عالية الدقة
               </p>
             </div>
           </div>
@@ -364,7 +293,7 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
           </button>
         </div>
 
-        {/* Tab Toggle: Home Screen Pin vs Wallpaper Generator */}
+        {/* Tab Toggle */}
         <div
           className={`p-1.5 flex items-center border-b text-xs gap-1 ${
             themeMode === 'glass'
@@ -388,8 +317,8 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
                   : 'text-[#6B5E4C] hover:text-[#2E2820]'
             }`}
           >
-            <Smartphone className="w-4 h-4" />
-            <span>تثبيت الودجيت على شاشة الهاتف</span>
+            <PlusSquare className="w-4 h-4" />
+            <span>اختصار الودجيت على الشاشة</span>
           </button>
           <button
             onClick={() => setActiveTab('wallpaper')}
@@ -404,7 +333,7 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
             }`}
           >
             <ImageIcon className="w-4 h-4" />
-            <span>ودجيت كخلفية شاشة قفل الموبايل</span>
+            <span>حفظ كخلفية أو كارت ويدجت</span>
           </button>
         </div>
 
@@ -416,8 +345,8 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
               اختر الودجيت المطلوب:
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {WIDGET_OPTIONS.map(opt => {
-                const Icon = opt.icon;
+              {WIDGET_LIST.map((opt) => {
+                const Icon = WIDGET_ICONS[opt.id];
                 const isSelected = selectedWidget === opt.id;
                 return (
                   <button
@@ -453,10 +382,10 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
             </div>
           </div>
 
-          {/* TAB 1: Pin to Mobile Home Screen */}
+          {/* TAB 1: Pin Live Widget Shortcut */}
           {activeTab === 'homescreen' && (
-            <div className="space-y-4 pt-1">
-              {/* Preview Box */}
+            <div className="space-y-3.5 pt-1">
+              {/* Live Preview Box */}
               <div
                 className={`p-4 text-white rounded-2xl border shadow-inner relative overflow-hidden ${
                   themeMode === 'glass'
@@ -465,8 +394,8 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
                 }`}
               >
                 <div className="flex items-center justify-between text-[11px] text-[#E5C378] mb-2 border-b border-white/10 pb-1.5">
-                  <span className="font-bold">معاينة شكل الودجيت على الهاتف ({currentOption.title.split(' ')[1] || 'الودجيت'}):</span>
-                  <span className="text-[10px] text-emerald-300 font-medium">جاهز للعمل أوفلاين 100%</span>
+                  <span className="font-bold">معاينة: {currentOption.shortName}</span>
+                  <span className="text-[10px] text-emerald-300 font-medium">يعمل أوفلاين 100%</span>
                 </div>
 
                 {selectedWidget === 'prayer' && (
@@ -518,24 +447,79 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
                 )}
               </div>
 
-              {/* Action Button: Open Standalone Widget Mode */}
-              <button
-                onClick={() => {
-                  onClose();
-                  onOpenWidgetStandalone(selectedWidget);
-                }}
-                className={`w-full py-3 text-white text-xs sm:text-sm font-bold rounded-xl shadow-md transition-colors cursor-pointer flex items-center justify-center gap-2 ${
-                  themeMode === 'glass'
-                    ? 'bg-amber-400/25 hover:bg-amber-400/35 text-amber-100 border border-amber-300/40'
-                    : 'bg-[#8C6819] hover:bg-[#725310]'
-                }`}
-              >
-                <Smartphone className="w-4 h-4" />
-                <span>فتح وضع الودجيت المصغر وتثبيته على شاشة الهاتف</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </button>
+              {/* Primary Actions */}
+              <div className="space-y-2">
+                <button
+                  onClick={() => {
+                    onClose();
+                    onOpenWidgetStandalone(selectedWidget);
+                  }}
+                  className={`w-full py-3 text-white text-xs sm:text-sm font-bold rounded-xl shadow-md transition-colors cursor-pointer flex items-center justify-center gap-2 ${
+                    themeMode === 'glass'
+                      ? 'bg-amber-400/25 hover:bg-amber-400/35 text-amber-100 border border-amber-300/40'
+                      : 'bg-[#8C6819] hover:bg-[#725310]'
+                  }`}
+                >
+                  <Smartphone className="w-4 h-4" />
+                  <span>فتح الودجيت المصغر لتثبيته كأيقونة مستقلة</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </button>
 
-              {/* Step by Step Device Pin Instructions */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    onClick={handleDirectInstallShortcut}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      isDarkSurface
+                        ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30'
+                        : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                    }`}
+                  >
+                    <PlusSquare className="w-3.5 h-3.5" />
+                    <span>{isInstallable ? 'تثبيت فوري مع الاختصارات' : 'طريقة التثبيت المباشر'}</span>
+                  </button>
+
+                  <button
+                    onClick={() => handleDownloadImage('card')}
+                    disabled={isGenerating}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      isDarkSurface
+                        ? 'bg-white/10 border-white/20 text-white hover:bg-white/15'
+                        : 'bg-white border-[#D5C7AA] text-[#2E2820] hover:bg-[#F4EEDF]'
+                    }`}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isGenerating ? 'جاري التجهيز...' : 'حفظ كارت الودجيت (PNG)'}</span>
+                  </button>
+                </div>
+
+                {!isFileProtocol && (
+                  <button
+                    onClick={handleCopyWidgetUrl}
+                    className={`w-full py-2 px-3 rounded-xl text-[11px] font-medium border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      isDarkSurface
+                        ? 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                        : 'bg-[#F6F0E4] border-[#E3D9C3] text-[#5E5242] hover:bg-[#EDE3CE]'
+                    }`}
+                  >
+                    {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedUrl ? 'تم نسخ رابط الودجيت المباشر!' : 'نسخ رابط هذا الودجيت المباشر'}</span>
+                  </button>
+                )}
+              </div>
+
+              {installFeedback && (
+                <div
+                  className={`p-2.5 rounded-xl border text-[11px] leading-relaxed ${
+                    isDarkSurface
+                      ? 'bg-amber-500/15 border-amber-400/30 text-amber-100'
+                      : 'bg-amber-50 border-amber-300 text-amber-900'
+                  }`}
+                >
+                  {installFeedback}
+                </div>
+              )}
+
+              {/* Honest clarification + clear steps */}
               <div
                 className={`p-3.5 rounded-xl border text-xs space-y-2 ${
                   isDarkSurface
@@ -544,31 +528,71 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
                 }`}
               >
                 <h5 className={`font-bold flex items-center gap-1.5 ${isDarkSurface ? 'text-amber-200' : 'text-[#8C6819]'}`}>
-                  <Info className="w-3.5 h-3.5" />
-                  <span>خطوات تثبيت الودجيت على الشاشة الرئيسية للجهاز:</span>
+                  <Info className="w-3.5 h-3.5 shrink-0" />
+                  <span>كيف يعمل ودجيت الهاتف؟</span>
                 </h5>
 
-                <div className={`space-y-1.5 text-[11px] pr-2 ${isDarkSurface ? 'text-slate-300' : 'text-[#554737]'}`}>
+                <div className={`space-y-1.5 text-[11px] leading-relaxed ${isDarkSurface ? 'text-slate-300' : 'text-[#554737]'}`}>
                   <p>
-                    <span className={`font-bold ${isDarkSurface ? 'text-white' : 'text-[#2E2820]'}`}>📱 في هواتف أندرويد (Chrome):</span> بعد فتح وضع الودجيت، اضغط على زر القائمة <span className="font-mono font-bold">(⋮)</span> بالأعلى واختر <span className={`font-bold ${isDarkSurface ? 'text-amber-200' : 'text-[#8C6819]'}`}>«إضافة إلى الشاشة الرئيسية»</span>.
+                    <span className={`font-bold ${isDarkSurface ? 'text-white' : 'text-[#2E2820]'}`}>• في أندرويد (Chrome):</span> افتح الودجيت المصغر بالزر بالأعلى، ثم اضغط القائمة <span className="font-mono font-bold">(⋮)</span> واختر <span className={`font-bold ${isDarkSurface ? 'text-amber-200' : 'text-[#8C6819]'}`}>«إضافة إلى الشاشة الرئيسية»</span> — سيُثبَّت باسم هذا الودجيت ويفتحه مباشرة. (وعند الضغط المطوّل على أيقونة التطبيق المثبت تظهر اختصارات الودجيت الأربعة!)
                   </p>
                   <p>
-                    <span className={`font-bold ${isDarkSurface ? 'text-white' : 'text-[#2E2820]'}`}>🍏 في هواتف آيفون (Safari):</span> اضغط على زر المشاركة <span className="font-bold">(Square with arrow)</span> ثم اختر <span className={`font-bold ${isDarkSurface ? 'text-amber-200' : 'text-[#8C6819]'}`}>«إضافة إلى الصفحة الرئيسية»</span>.
+                    <span className={`font-bold ${isDarkSurface ? 'text-white' : 'text-[#2E2820]'}`}>• في آيفون (Safari):</span> بعد فتح الودجيت، اضغط زر المشاركة ثم <span className={`font-bold ${isDarkSurface ? 'text-amber-200' : 'text-[#8C6819]'}`}>«إضافة إلى الصفحة الرئيسية»</span>.
                   </p>
-                  <p className={`text-[10px] font-semibold pt-1 ${isDarkSurface ? 'text-emerald-300' : 'text-emerald-700'}`}>
-                    ✅ بمجرد التثبيت، سيعمل الودجيت كأيقونة مصغرة مستقلة في خلفية هاتفك بدون أي حاجة للإنترنت.
+                  <p className={`text-[10px] pt-1 border-t ${isDarkSurface ? 'border-white/10 text-slate-400' : 'border-[#E3D9C3] text-[#7A6C58]'}`}>
+                    ملاحظة مهمة: لا تسمح أنظمة أندرويد وiOS لمواقع الويب أو التطبيقات الويب بإضافة صندوق ويدجت أصلي حي (AppWidget) تلقائياً فوق الشاشة الرئيسية؛ البديل الفوري هو اختصار الودجيت المستقل بالأعلى أو حفظه كصورة/خلفية شاشة قفل من التبويب المجاور.
                   </p>
                 </div>
               </div>
             </div>
           )}
 
-          {/* TAB 2: Device Wallpaper Widget Generator */}
+          {/* TAB 2: Save Wallpaper or Widget Card Image */}
           {activeTab === 'wallpaper' && (
-            <div className="space-y-4 pt-1">
+            <div className="space-y-3.5 pt-1">
+              {/* Format Toggle */}
               <div>
                 <label className={`text-xs font-bold block mb-1.5 ${isDarkSurface ? 'text-slate-200' : 'text-[#554737]'}`}>
-                  اختر طابع خلفية الهاتف:
+                  نوع الصورة المطلوبة:
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => setImageFormat('wallpaper')}
+                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                      imageFormat === 'wallpaper'
+                        ? isDarkSurface
+                          ? 'border-amber-300/60 bg-amber-400/20 text-amber-100'
+                          : 'border-[#8C6819] bg-[#F1E8D2] text-[#8C6819]'
+                        : isDarkSurface
+                          ? 'border-white/15 bg-white/5 text-slate-300'
+                          : 'border-[#DFCFA8] bg-white text-[#5E5242]'
+                    }`}
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>خلفية قفل (1080×2400)</span>
+                  </button>
+                  <button
+                    onClick={() => setImageFormat('card')}
+                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                      imageFormat === 'card'
+                        ? isDarkSurface
+                          ? 'border-amber-300/60 bg-amber-400/20 text-amber-100'
+                          : 'border-[#8C6819] bg-[#F1E8D2] text-[#8C6819]'
+                        : isDarkSurface
+                          ? 'border-white/15 bg-white/5 text-slate-300'
+                          : 'border-[#DFCFA8] bg-white text-[#5E5242]'
+                    }`}
+                  >
+                    <Square className="w-3.5 h-3.5" />
+                    <span>كارت ويدجت (1080×1080)</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Theme Picker */}
+              <div>
+                <label className={`text-xs font-bold block mb-1.5 ${isDarkSurface ? 'text-slate-200' : 'text-[#554737]'}`}>
+                  اختر طابع التصميم:
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <button
@@ -614,38 +638,89 @@ export const DeviceWidgetModal: React.FC<DeviceWidgetModalProps> = ({
                 </div>
               </div>
 
-              {/* Generate & Download Wallpaper Button */}
-              <button
-                onClick={handleGenerateAndDownloadWallpaper}
-                disabled={isGeneratingWallpaper}
-                className={`w-full py-3 text-white text-xs sm:text-sm font-bold rounded-xl shadow-md transition-colors cursor-pointer flex items-center justify-center gap-2 ${
-                  themeMode === 'glass'
-                    ? 'bg-amber-400/25 hover:bg-amber-400/35 text-amber-100 border border-amber-300/40'
-                    : 'bg-[#8C6819] hover:bg-[#725310]'
-                }`}
-              >
-                <Download className="w-4 h-4" />
-                <span>
-                  {isGeneratingWallpaper ? 'جاري توليد الخلفية بدقة 1080x2400...' : 'تحميل صورة الخلفية المدمجة بالودجيت للهاتف'}
-                </span>
-              </button>
+              {/* Action Buttons */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  onClick={() => handleDownloadImage(imageFormat)}
+                  disabled={isGenerating}
+                  className={`py-3 px-3 text-white text-xs font-bold rounded-xl shadow-md transition-colors cursor-pointer flex items-center justify-center gap-2 ${
+                    themeMode === 'glass'
+                      ? 'bg-amber-400/25 hover:bg-amber-400/35 text-amber-100 border border-amber-300/40'
+                      : 'bg-[#8C6819] hover:bg-[#725310]'
+                  }`}
+                >
+                  {isGenerating ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  <span>
+                    {isGenerating
+                      ? 'جاري تجهيز الصورة...'
+                      : imageFormat === 'wallpaper'
+                        ? 'تحميل خلفية القفل'
+                        : 'تحميل كارت الودجيت'}
+                  </span>
+                </button>
+
+                <button
+                  onClick={handleShareOrSave}
+                  disabled={isGenerating}
+                  className={`py-3 px-3 text-xs font-bold rounded-xl border transition-colors cursor-pointer flex items-center justify-center gap-2 ${
+                    isDarkSurface
+                      ? 'bg-white/10 hover:bg-white/15 border-white/20 text-white'
+                      : 'bg-white hover:bg-[#F4EEDF] border-[#D5C7AA] text-[#2E2820]'
+                  }`}
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>{canShareFiles ? 'مشاركة / حفظ في المعرض' : 'توليد ومعاينة الصورة'}</span>
+                </button>
+              </div>
+
+              {/* Generated Live Preview (supports long-press Save Image on mobile/iOS) */}
+              {previewUrl && (
+                <div
+                  className={`p-3 rounded-2xl border flex flex-col items-center gap-2 ${
+                    isDarkSurface ? 'bg-black/30 border-white/10' : 'bg-white border-[#E3D9C3]'
+                  }`}
+                >
+                  <img
+                    src={previewUrl}
+                    alt={currentOption.title}
+                    className={`rounded-xl shadow-lg border border-white/10 object-contain ${
+                      imageFormat === 'wallpaper' ? 'max-h-72 w-auto' : 'max-h-60 w-auto'
+                    }`}
+                  />
+                  <span className={`text-[10px] text-center ${isDarkSurface ? 'text-slate-300' : 'text-[#7A6C58]'}`}>
+                    على الهاتف: يمكنك أيضاً الضغط مطوّلاً على الصورة بالأعلى ثم اختيار «حفظ الصورة» في المعرض.
+                  </span>
+                </div>
+              )}
+
+              {errorMsg && (
+                <div
+                  className={`p-2.5 border rounded-lg text-xs text-center font-medium ${
+                    isDarkSurface
+                      ? 'bg-red-500/15 border-red-400/30 text-red-200'
+                      : 'bg-red-50 border-red-300 text-red-800'
+                  }`}
+                >
+                  {errorMsg}
+                </div>
+              )}
 
               {downloadSuccess && (
                 <div
-                  className={`p-2.5 border rounded-lg text-xs flex items-center justify-center gap-1.5 font-medium ${
+                  className={`p-2.5 border rounded-lg text-xs flex items-center justify-center gap-1.5 font-medium text-center ${
                     isDarkSurface
                       ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
                       : 'bg-emerald-50 border-emerald-300 text-emerald-800'
                   }`}
                 >
-                  <CheckCircle2 className={`w-4 h-4 ${isDarkSurface ? 'text-emerald-300' : 'text-emerald-600'}`} />
-                  <span>تم تحميل الخلفية بنجاح! يمكنك الآن تعيينها كخلفية لشاشة القفل في هاتفك.</span>
+                  <CheckCircle2 className={`w-4 h-4 shrink-0 ${isDarkSurface ? 'text-emerald-300' : 'text-emerald-600'}`} />
+                  <span>{downloadSuccess}</span>
                 </div>
               )}
-
-              <p className={`text-[11px] text-center ${isDarkSurface ? 'text-slate-300' : 'text-[#7A6C58]'}`}>
-                يتم توليد خلفية هاتف كاملة بدقة فائقة مدمج بها الودجيت والساعة وتعمل كخلفية شاشة قفل أو شاشة رئيسية بدون نت.
-              </p>
             </div>
           )}
         </div>

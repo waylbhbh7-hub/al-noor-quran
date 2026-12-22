@@ -28,6 +28,13 @@ function AppShell() {
   const isGlassActive = glassMenus || themeMode === 'glass';
 
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab') as AppTab | null;
+      if (tabParam && ['quran', 'azkar', 'tasbeeh', 'prayer', 'qibla', 'settings'].includes(tabParam)) {
+        return tabParam;
+      }
+    }
     const saved = localStorage.getItem('alnoor_active_tab') as AppTab;
     return saved && ['quran', 'azkar', 'tasbeeh', 'prayer', 'qibla', 'settings'].includes(saved)
       ? saved
@@ -82,6 +89,21 @@ function AppShell() {
   });
 
   const [showDeviceWidgetModal, setShowDeviceWidgetModal] = useState(false);
+
+  // Sync standalone widget mode when user presses browser Back/Forward
+  useEffect(() => {
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const w = params.get('widget');
+      if (w && ['prayer', 'ayah', 'azkar', 'khatmah'].includes(w)) {
+        setStandaloneWidget(w as 'prayer' | 'ayah' | 'azkar' | 'khatmah');
+      } else {
+        setStandaloneWidget(null);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('alnoor_active_tab', activeTab);
@@ -167,6 +189,10 @@ function AppShell() {
     return (
       <StandaloneWidgetView
         widgetType={standaloneWidget}
+        onSwitchWidget={(nextType) => {
+          setStandaloneWidget(nextType);
+          window.history.replaceState({}, '', `?widget=${nextType}`);
+        }}
         onOpenFullApp={() => {
           setStandaloneWidget(null);
           window.history.replaceState({}, '', window.location.pathname);
@@ -295,7 +321,7 @@ function AppShell() {
           onClose={() => setShowDeviceWidgetModal(false)}
           onOpenWidgetStandalone={(type) => {
             setStandaloneWidget(type);
-            window.history.replaceState({}, '', `?widget=${type}`);
+            window.history.pushState({}, '', `?widget=${type}`);
           }}
         />
 

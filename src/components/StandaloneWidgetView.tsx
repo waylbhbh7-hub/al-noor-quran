@@ -1,16 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Clock,
   BookOpen,
-  Calendar,
   Flame,
-  ArrowRight,
-  Sun,
-  Sunrise,
-  Sunset,
   Moon,
+  Clock,
   ExternalLink,
-  WifiOff
+  Download,
+  PlusSquare,
+  CheckCircle2,
+  Share2,
 } from 'lucide-react';
 import { DAILY_REFLECTIONS } from '../data/dailyReflections';
 import { calculatePrayerTimes, getHijriDate } from '../utils/prayerTimes';
@@ -19,18 +17,41 @@ import { loadReadingAnalytics } from '../utils/analytics';
 import { loadKhatmahPlan } from '../utils/khatmah';
 import { CityLocation } from '../types';
 import { useTheme } from '../context/ThemeContext';
+import { usePWAInstall } from '../utils/usePWAInstall';
+import {
+  WidgetType,
+  WIDGET_LIST,
+  WIDGET_META,
+  applyWidgetManifest,
+  renderWidgetImageBlob,
+  downloadBlobSafely,
+  shareWidgetImageBlob,
+} from '../utils/widgetGenerator';
 
 interface StandaloneWidgetViewProps {
-  widgetType: 'prayer' | 'ayah' | 'azkar' | 'khatmah';
+  widgetType: WidgetType;
+  onSwitchWidget?: (type: WidgetType) => void;
   onOpenFullApp: () => void;
 }
 
+const TAB_ICONS: Record<WidgetType, React.ComponentType<{ className?: string }>> = {
+  prayer: Clock,
+  ayah: BookOpen,
+  azkar: Moon,
+  khatmah: Flame,
+};
+
 export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
   widgetType,
+  onSwitchWidget,
   onOpenFullApp,
 }) => {
   const { themeMode } = useTheme();
+  const { isInstallable, isIOS, install } = usePWAInstall();
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [isSavingCard, setIsSavingCard] = useState(false);
+
   const [city] = useState<CityLocation>(() => {
     const saved = localStorage.getItem('alnoor_city');
     if (saved) {
@@ -51,12 +72,16 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
     return () => clearInterval(timer);
   }, []);
 
+  // Swap manifest dynamically so "Add to Home Screen" pins THIS widget (?widget=<type>) instead of "/"
+  useEffect(() => {
+    return applyWidgetManifest(widgetType);
+  }, [widgetType]);
+
   const prayers = calculatePrayerTimes(currentTime, city.latitude, city.longitude, city.timezone);
   const hijri = getHijriDate(currentTime);
 
   const nowMs = currentTime.getTime();
-  let nextPrayer = prayers.find(p => p.timestamp > nowMs);
-  if (!nextPrayer) nextPrayer = prayers[0];
+  const nextPrayer = prayers.find((p) => p.timestamp > nowMs) || prayers[0];
 
   let diffMs = (nextPrayer?.timestamp ?? 0) - nowMs;
   if (diffMs < 0) diffMs += 24 * 60 * 60 * 1000;
@@ -65,17 +90,75 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
   const minutesRemaining = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
   const secondsRemaining = Math.floor((diffMs % (1000 * 60)) / 1000);
 
-  // Reflection for today
   const reflectionIndex = (() => {
     const start = new Date(currentTime.getFullYear(), 0, 0);
     const diff = currentTime.getTime() - start.getTime();
-    const oneDay = 1000 * 60 * 60 * 24;
-    return Math.floor(diff / oneDay) % DAILY_REFLECTIONS.length;
+    return Math.floor(diff / 86400000) % DAILY_REFLECTIONS.length;
   })();
   const reflection = DAILY_REFLECTIONS[reflectionIndex] || DAILY_REFLECTIONS[0];
 
-  const currentHour = currentTime.getHours();
-  const isMorning = currentHour >= 4 && currentHour < 15;
+  const isMorning = currentTime.getHours() >= 4 && currentTime.getHours() < 15;
+  const meta = WIDGET_META[widgetType];
+
+  const handlePinShortcut = async () => {
+    setActionMessage(null);
+    if (isInstallable) {
+      const ok = await install();
+      setActionMessage(
+        ok
+          ? `تم تثبيت اختصار «${meta.shortName}» على شاشة هاتفك.`
+          : 'يمكنك تثبيته يدوياً من قائمة المتصفح (⋮) → «إضافة إلى الشاشة الرئيسية».'
+      );
+      return;
+    }
+    if (isIOS) {
+      setActionMessage(
+        'على آيفون: اضغط زر المشاركة في أسفل Safari ثم اختر «إضافة إلى الصفحة الرئيسية» لتثبيت هذا الودجيت مباشرة.'
+      );
+      return;
+    }
+    setActionMessage(
+      `من قائمة المتصفح (⋮) بالأعلى اختر «إضافة إلى الشاشة الرئيسية» ليتم تثبيت «${meta.shortName}» كاختصار مستقل يفتح هذا الودجيت مباشرة.`
+    );
+  };
+
+  const handleSaveCard = async (tryShare = false) => {
+    setIsSavingCard(true);
+    setActionMessage(null);
+    try {
+      const blob = await renderWidgetImageBlob({
+        widgetType,
+        theme: 'midnight',
+        format: 'card',
+        currentTime,
+        hijri,
+        city,
+        prayers,
+        nextPrayer,
+        reflection,
+        isMorning,
+        currentStreak: analytics.currentStreak,
+        khatmah,
+      });
+      if (!blob) {
+        setActionMessage('تعذر إنشاء صورة الودجيت على هذا المتصفح.');
+        return;
+      }
+      const filename = `alnoor-widget-${widgetType}.png`;
+      if (tryShare) {
+        const res = await shareWidgetImageBlob(blob, filename, meta.title);
+        if (res === 'shared') {
+          setActionMessage('تمت مشاركة صورة الودجيت لحفظها في المعرض.');
+          return;
+        }
+        if (res === 'cancelled') return;
+      }
+      downloadBlobSafely(blob, filename);
+      setActionMessage('تم بدء حفظ صورة الودجيت (PNG) على جهازك.');
+    } finally {
+      setIsSavingCard(false);
+    }
+  };
 
   return (
     <div
@@ -84,10 +167,10 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
       }`}
     >
       {/* Top Standalone Bar */}
-      <div className="w-full max-w-sm flex items-center justify-between text-xs text-[#C7B7A1] mb-3 px-1">
+      <div className="w-full max-w-sm flex items-center justify-between text-xs text-[#C7B7A1] mb-2.5 px-1">
         <span className="flex items-center gap-1.5 font-medium">
           <span className="w-2 h-2 rounded-full bg-emerald-400" />
-          <span>ودجيت الشاشة الرئيسية للجهاز (أوفلاين)</span>
+          <span>{meta.shortName} · أوفلاين</span>
         </span>
         <button
           onClick={onOpenFullApp}
@@ -98,7 +181,34 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
         </button>
       </div>
 
-      {/* Widget Container - Shaped like native Android / iOS widget card */}
+      {/* Quick Widget Switcher */}
+      {onSwitchWidget && (
+        <div className="w-full max-w-sm grid grid-cols-4 gap-1.5 mb-3">
+          {WIDGET_LIST.map((item) => {
+            const Icon = TAB_ICONS[item.id];
+            const active = item.id === widgetType;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setActionMessage(null);
+                  onSwitchWidget(item.id);
+                }}
+                className={`py-1.5 px-1 rounded-xl text-[10px] font-bold flex flex-col items-center gap-1 border transition-all cursor-pointer ${
+                  active
+                    ? 'bg-[#C59B27]/25 border-[#E5C378]/60 text-white'
+                    : 'bg-black/25 border-white/10 text-[#B5A591] hover:text-white'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span className="truncate max-w-full">{item.shortName.split(' ')[0]}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Widget Container */}
       <div
         className={`w-full max-w-sm rounded-3xl p-5 shadow-2xl relative overflow-hidden text-right border ${
           themeMode === 'glass'
@@ -106,7 +216,6 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
             : 'bg-gradient-to-br from-[#29231D] to-[#1E1A16] border-2 border-[#C59B27]/40'
         }`}
       >
-        {/* Glow Flourish */}
         <div className="absolute top-0 right-0 w-32 h-32 bg-[#C59B27]/10 rounded-full blur-2xl pointer-events-none" />
 
         {/* 1. Prayer Times Widget View */}
@@ -134,24 +243,25 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
               </div>
             </div>
 
-            {/* Prayers grid mini */}
             <div className="grid grid-cols-5 gap-1.5 pt-2 text-center text-[10px]">
-              {prayers.filter(p => p.id !== 'sunrise').map(p => {
-                const isNext = p.id === nextPrayer?.id;
-                return (
-                  <div
-                    key={p.id}
-                    className={`p-1.5 rounded-lg border ${
-                      isNext
-                        ? 'bg-[#C59B27]/25 border-[#C59B27] text-white font-bold'
-                        : 'bg-black/20 border-white/5 text-[#A89882]'
-                    }`}
-                  >
-                    <div className="font-amiri">{p.name}</div>
-                    <div className="font-mono text-[9px] mt-0.5">{p.timeStr.split(' ')[0]}</div>
-                  </div>
-                );
-              })}
+              {prayers
+                .filter((p) => p.id !== 'sunrise')
+                .map((p) => {
+                  const isNext = p.id === nextPrayer?.id;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`p-1.5 rounded-lg border ${
+                        isNext
+                          ? 'bg-[#C59B27]/25 border-[#C59B27] text-white font-bold'
+                          : 'bg-black/20 border-white/5 text-[#A89882]'
+                      }`}
+                    >
+                      <div className="font-amiri">{p.name}</div>
+                      <div className="font-mono text-[9px] mt-0.5">{p.timeStr.split(' ')[0]}</div>
+                    </div>
+                  );
+                })}
             </div>
           </div>
         )}
@@ -178,7 +288,9 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
             </p>
 
             <div className="mt-3 pt-2 border-t border-[#3E352B] flex items-center justify-between text-[11px] text-[#E5C378]">
-              <span className="font-amiri font-bold">سورة {reflection.surahName} : {reflection.ayahNumber}</span>
+              <span className="font-amiri font-bold">
+                سورة {reflection.surahName} : {reflection.ayahNumber}
+              </span>
               <span className="text-[10px] text-[#A89882]">يعمل بدون إنترنت</span>
             </div>
           </div>
@@ -207,10 +319,7 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
 
             <div className="mt-3 pt-2 border-t border-[#3E352B] flex items-center justify-between text-xs text-[#E5C378]">
               <span className="text-[11px] text-[#A89882]">المداومة تورث الطمأنينة</span>
-              <button
-                onClick={onOpenFullApp}
-                className="text-xs font-bold hover:underline"
-              >
+              <button onClick={onOpenFullApp} className="text-xs font-bold hover:underline cursor-pointer">
                 تكملة الورد بالسبحة ←
               </button>
             </div>
@@ -247,10 +356,7 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
 
             <div className="mt-3 pt-2 border-t border-[#3E352B] flex items-center justify-between text-xs text-[#A89882]">
               <span>الهدف: {khatmah.targetPagesPerDay} صفحة يومياً</span>
-              <button
-                onClick={onOpenFullApp}
-                className="text-xs font-bold text-[#E5C378] hover:underline"
-              >
+              <button onClick={onOpenFullApp} className="text-xs font-bold text-[#E5C378] hover:underline cursor-pointer">
                 متابعة القراءة ←
               </button>
             </div>
@@ -258,16 +364,50 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
         )}
       </div>
 
-      {/* Quick Pinned Instructions */}
-      <div className="w-full max-w-sm mt-3 p-3 bg-black/30 border border-white/10 rounded-2xl text-center text-[11px] text-[#A89882] space-y-1">
+      {/* Direct Widget Actions */}
+      <div className="w-full max-w-sm mt-3 space-y-2">
+        <button
+          onClick={handlePinShortcut}
+          className="w-full py-2.5 rounded-xl bg-[#8C6819] hover:bg-[#725310] text-white text-xs font-bold shadow-md flex items-center justify-center gap-2 cursor-pointer transition-colors"
+        >
+          <PlusSquare className="w-4 h-4" />
+          <span>إضافة اختصار «{meta.shortName}» إلى الشاشة الرئيسية</span>
+        </button>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => handleSaveCard(false)}
+            disabled={isSavingCard}
+            className="py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{isSavingCard ? 'جاري الحفظ...' : 'حفظ صورة الكارت'}</span>
+          </button>
+          <button
+            onClick={() => handleSaveCard(true)}
+            disabled={isSavingCard}
+            className="py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span>مشاركة / للمعرض</span>
+          </button>
+        </div>
+
+        {actionMessage && (
+          <div className="p-2.5 bg-emerald-500/15 border border-emerald-400/30 rounded-xl text-[11px] text-emerald-200 flex items-start gap-1.5 leading-relaxed">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-300" />
+            <span>{actionMessage}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Concise Pinned Instructions */}
+      <div className="w-full max-w-sm mt-2.5 p-3 bg-black/30 border border-white/10 rounded-2xl text-center text-[11px] text-[#A89882] space-y-1">
         <p className="text-[#E5C378] font-semibold">
-          💡 لتثبيت هذا الودجيت على شاشة الهاتف الرئيسية:
+          هذه الصفحة مهيأة الآن لتُثبَّت باسم «{meta.shortName}»
         </p>
         <p>
-          اضغط على زر المشاركة أو القائمة (⋮) ثم اختر «إضافة إلى الشاشة الرئيسية».
-        </p>
-        <p className="text-[10px] text-emerald-400">
-          يعمل الودجيت تلقائياً وبدقة 100% بدون أي اتصال بالإنترنت.
+          اضغط زر المشاركة أو القائمة (⋮) ← «إضافة إلى الشاشة الرئيسية»، وسيفتح الاختصار هذا الودجيت مباشرة بدون نت.
         </p>
       </div>
     </div>
