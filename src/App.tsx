@@ -18,6 +18,7 @@ import { GlassControlCenter } from './components/GlassControlCenter';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { initOfflineQuran } from './utils/offlineQuranDB';
+import { triggerApkDownload } from './utils/apkDownload';
 import { WifiOff, Smartphone, ShieldCheck, HardDrive, SlidersHorizontal } from 'lucide-react';
 import { SURAHS } from './data/surahs';
 
@@ -39,7 +40,14 @@ function AppShell() {
 
   const [showOfflineManagerModal, setShowOfflineManagerModal] = useState(false);
   const [showApkDownloadModal, setShowApkDownloadModal] = useState(false);
+  const [apkAutoStarted, setApkAutoStarted] = useState(false);
   const [showControlCenter, setShowControlCenter] = useState(false);
+
+  const handleDownloadApkNow = () => {
+    triggerApkDownload();
+    setApkAutoStarted(true);
+    setShowApkDownloadModal(true);
+  };
   const [selectedReciterId, setSelectedReciterId] = useState<string>(() => {
     return localStorage.getItem('alnoor_selected_reciter') || 'mishary';
   });
@@ -212,7 +220,7 @@ function AppShell() {
           onTabChange={handleTabChange}
           onOpenDeviceWidgetModal={() => setShowDeviceWidgetModal(true)}
           onOpenOfflineManager={() => setShowOfflineManagerModal(true)}
-          onOpenApkModal={() => setShowApkDownloadModal(true)}
+          onOpenApkModal={handleDownloadApkNow}
           onOpenControlCenter={() => setShowControlCenter(true)}
         />
 
@@ -261,7 +269,10 @@ function AppShell() {
             <SettingsSection
               onOpenWidgetModal={() => setShowDeviceWidgetModal(true)}
               onOpenOfflineManager={() => setShowOfflineManagerModal(true)}
-              onOpenApkModal={() => setShowApkDownloadModal(true)}
+              onOpenApkModal={() => {
+                setApkAutoStarted(false);
+                setShowApkDownloadModal(true);
+              }}
               onOpenControlCenter={() => setShowControlCenter(true)}
             />
           </div>
@@ -275,7 +286,7 @@ function AppShell() {
           onTabChange={handleTabChange}
           onOpenOfflineManager={() => setShowOfflineManagerModal(true)}
           onOpenDeviceWidgetModal={() => setShowDeviceWidgetModal(true)}
-          onOpenApkModal={() => setShowApkDownloadModal(true)}
+          onOpenApkModal={handleDownloadApkNow}
         />
 
         {/* Device Home Screen & Wallpaper Widget Modal */}
@@ -298,13 +309,17 @@ function AppShell() {
             localStorage.setItem('alnoor_selected_reciter', id);
           }}
           onJumpToSurah={handleJumpToSurahFromOffline}
-          onOpenApkModal={() => setShowApkDownloadModal(true)}
+          onOpenApkModal={handleDownloadApkNow}
         />
 
         {/* Android APK Download & Installation Modal */}
         <ApkDownloadModal
           isOpen={showApkDownloadModal}
-          onClose={() => setShowApkDownloadModal(false)}
+          downloadAutoStarted={apkAutoStarted}
+          onClose={() => {
+            setShowApkDownloadModal(false);
+            setApkAutoStarted(false);
+          }}
           onOpenPWAInstall={() => {
             const btn = document.querySelector('[data-pwa-install-trigger]') as HTMLElement;
             if (btn) btn.click();
@@ -315,7 +330,7 @@ function AppShell() {
         <OfflineIndicator />
 
         {/* PWA Floating Install Banner */}
-        <PWAInstallBanner onOpenApkModal={() => setShowApkDownloadModal(true)} />
+        <PWAInstallBanner onOpenApkModal={handleDownloadApkNow} />
 
         {/* Editorial Footer */}
         <footer className={`hidden md:block py-6 px-8 text-center text-xs transition-colors ${getFooterClass()}`}>
@@ -339,7 +354,7 @@ function AppShell() {
               </button>
               <span>·</span>
               <button
-                onClick={() => setShowApkDownloadModal(true)}
+                onClick={handleDownloadApkNow}
                 className={`flex items-center gap-1 text-xs hover:underline font-bold cursor-pointer ${
                   isDarkSurface ? 'text-emerald-400' : 'text-emerald-700'
                 }`}

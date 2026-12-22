@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Smartphone,
@@ -10,27 +10,37 @@ import {
   FileCheck,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
+import { APK_FILENAME, APK_VERSION, triggerApkDownload } from '../utils/apkDownload';
 
 interface ApkDownloadModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenPWAInstall?: () => void;
+  downloadAutoStarted?: boolean;
 }
 
 export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
   isOpen,
   onClose,
   onOpenPWAInstall,
+  downloadAutoStarted = false,
 }) => {
   const { themeMode, glassMenus, isDarkSurface } = useTheme();
   const isGlassActive = glassMenus || themeMode === 'glass';
   const [copied, setCopied] = useState(false);
   const [downloadStarted, setDownloadStarted] = useState(false);
 
+  useEffect(() => {
+    if (isOpen && downloadAutoStarted) {
+      setDownloadStarted(true);
+    } else if (!isOpen) {
+      setDownloadStarted(false);
+    }
+  }, [isOpen, downloadAutoStarted]);
+
   if (!isOpen) return null;
 
   const apkUrl = typeof window !== 'undefined' ? `${window.location.origin}/AlNoor-Quran.apk` : '/AlNoor-Quran.apk';
-  const downloadApiUrl = '/api/download/apk';
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(apkUrl).then(() => {
@@ -48,12 +58,7 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
 
   const handleDirectDownload = () => {
     setDownloadStarted(true);
-    const link = document.createElement('a');
-    link.href = downloadApiUrl;
-    link.download = 'AlNoor-Quran-v2.5.0.apk';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    triggerApkDownload();
   };
 
   const stepCardClass =
@@ -91,7 +96,7 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
                   تحميل تطبيق أندرويد (ملف APK)
                 </h2>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30">
-                  v2.5.0
+                  v{APK_VERSION}
                 </span>
               </div>
               <p className={`text-xs ${isDarkSurface ? 'text-slate-300' : 'text-[#7A6C58]'}`}>
@@ -144,8 +149,8 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
 
           {downloadStarted && (
             <div className="mt-2.5 flex items-center justify-center gap-2 text-xs font-medium text-emerald-300 bg-emerald-500/15 p-2 rounded-xl border border-emerald-400/30">
-              <CheckCircle className="w-4 h-4" />
-              <span>بدأ تنزيل ملف AlNoor-Quran.apk! تفقّد شريط الإشعارات بهاتفك.</span>
+              <CheckCircle className="w-4 h-4 shrink-0" />
+              <span>بدأ تنزيل {APK_FILENAME} تلقائياً! تفقّد شريط الإشعارات بهاتفك.</span>
             </div>
           )}
         </div>
@@ -154,7 +159,7 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
         <div className="grid grid-cols-3 gap-2 mt-3 text-center">
           <div className={`p-2.5 rounded-xl border ${themeMode === 'glass' ? 'themed-subcard' : isDarkSurface ? 'bg-[#24242B] border-zinc-700' : 'bg-white border-[#E8DFC8]'}`}>
             <div className={`text-[10px] ${isDarkSurface ? 'text-slate-400' : 'text-[#7A6C58]'}`}>النسخة</div>
-            <div className={`text-xs font-bold mt-0.5 ${isDarkSurface ? 'text-amber-300' : 'text-[#8C6819]'}`}>v2.5.0</div>
+            <div className={`text-xs font-bold mt-0.5 ${isDarkSurface ? 'text-amber-300' : 'text-[#8C6819]'}`}>v{APK_VERSION}</div>
           </div>
           <div className={`p-2.5 rounded-xl border ${themeMode === 'glass' ? 'themed-subcard' : isDarkSurface ? 'bg-[#24242B] border-zinc-700' : 'bg-white border-[#E8DFC8]'}`}>
             <div className={`text-[10px] ${isDarkSurface ? 'text-slate-400' : 'text-[#7A6C58]'}`}>النظام المطلوب</div>

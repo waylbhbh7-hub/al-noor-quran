@@ -27,6 +27,7 @@ import { RECITERS } from '../data/reciters';
 import { PWAInstallButton } from './PWAInstallButton';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
+import { APK_FILENAME, APK_STATIC_PATH, APK_VERSION, triggerApkDownload } from '../utils/apkDownload';
 
 interface SettingsSectionProps {
   currentLanguage?: AppLanguage;
@@ -865,11 +866,11 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
                 <div className={`text-xs font-bold flex items-center gap-1.5 ${isDarkSurface ? 'text-emerald-200' : 'text-emerald-900'}`}>
                   <span>تنزيل تطبيق أندرويد بصيغة ملف APK</span>
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono font-bold">
-                    AlNoor.apk
+                    v{APK_VERSION}
                   </span>
                 </div>
                 <div className={`text-[11px] mt-0.5 ${isDarkSurface ? 'text-slate-300' : 'text-[#6E6150]'}`}>
-                  حزمة التثبيت المباشرة الموقعة رقمياً للهواتف الذكية · أوفلاين 100% بدون متجر
+                  حزمة التثبيت المباشرة الموقعة رقمياً بأحدث التحديثات · أوفلاين 100% بدون متجر
                 </div>
               </div>
             </div>
@@ -877,12 +878,16 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
 
           <div className="flex flex-col sm:flex-row items-center gap-2 mt-3">
             <a
-              href="/api/download/apk"
-              download="AlNoor-Quran-v2.5.0.apk"
+              href={`${APK_STATIC_PATH}?v=${APK_VERSION}`}
+              download={APK_FILENAME}
+              onClick={(e) => {
+                e.preventDefault();
+                triggerApkDownload();
+              }}
               className="w-full sm:flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer text-center"
             >
               <Download className="w-4 h-4" />
-              <span>تحميل ملف APK الآن (تنزيل فوري للهاتف)</span>
+              <span>تحميل ملف APK v{APK_VERSION} الآن (تنزيل فوري للهاتف)</span>
             </a>
 
             {onOpenApkModal && (

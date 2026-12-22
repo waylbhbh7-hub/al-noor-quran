@@ -5,10 +5,17 @@ echo "=== Building Real Android APK for AlNoor Quran ==="
 
 if ! command -v aapt >/dev/null 2>&1 || ! command -v javac >/dev/null 2>&1 || ! command -v apksigner >/dev/null 2>&1; then
     echo "Android SDK build tools (aapt/javac/apksigner) not found in PATH."
+    if command -v python3 >/dev/null 2>&1 && command -v openssl >/dev/null 2>&1 && [ -f "scripts/repack_and_sign_apk.py" ] && [ -f "public/AlNoor-Quran.apk" ] && [ -f "scripts/alnoor-release.keystore" ]; then
+        echo "Repacking and re-signing AlNoor-Quran.apk with the latest dist/ build..."
+        python3 scripts/repack_and_sign_apk.py
+        exit 0
+    fi
     if [ -f "public/AlNoor-Quran.apk" ]; then
         echo "Syncing pre-built signed APK from public/AlNoor-Quran.apk..."
         mkdir -p dist public
         cp "public/AlNoor-Quran.apk" "dist/AlNoor-Quran.apk"
+        cp "public/AlNoor-Quran.apk" "dist/AlNoor-Quran-v2.6.0.apk"
+        cp "public/AlNoor-Quran.apk" "public/AlNoor-Quran-v2.6.0.apk"
         cp "public/AlNoor-Quran.apk" "dist/AlNoor-Quran-v2.5.0.apk"
         cp "public/AlNoor-Quran.apk" "public/AlNoor-Quran-v2.5.0.apk"
         cp "public/AlNoor-Quran.apk" "dist/alnoor-quran.apk"

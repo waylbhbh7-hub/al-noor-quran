@@ -44,22 +44,30 @@ app.get('/api/team-info', (_req: Request, res: Response) => {
     whatsappRoute: '/api/social/whatsapp',
     apkDownloadRoute: '/api/download/apk',
     apkDirectUrl: '/AlNoor-Quran.apk',
-    apkVersion: '2.5.0',
-    version: '2.5.0',
+    apkVersion: '2.6.0',
+    version: '2.6.0',
     releaseYear: 2026,
   });
 });
 
 // Helper function to serve the real, signed APK file with proper HTTP headers
-function serveApkFile(res: Response, downloadFileName = 'AlNoor-Quran-v2.5.0.apk') {
+function serveApkFile(res: Response, downloadFileName = 'AlNoor-Quran-v2.6.0.apk') {
   const possiblePaths = [
     path.resolve(__dirname, 'dist/AlNoor-Quran.apk'),
     path.resolve(__dirname, 'public/AlNoor-Quran.apk'),
+    path.resolve(__dirname, 'dist/AlNoor-Quran-v2.6.0.apk'),
+    path.resolve(__dirname, 'public/AlNoor-Quran-v2.6.0.apk'),
     path.resolve(__dirname, 'dist/AlNoor-Quran-v2.5.0.apk'),
     path.resolve(__dirname, 'public/AlNoor-Quran-v2.5.0.apk'),
   ];
 
-  const resolvedPath = possiblePaths.find((p) => fs.existsSync(p));
+  // Always pick the most recently updated APK that exists
+  const existing = possiblePaths
+    .filter((p) => fs.existsSync(p))
+    .map((p) => ({ path: p, mtimeMs: fs.statSync(p).mtimeMs }))
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  const resolvedPath = existing[0]?.path;
 
   if (!resolvedPath) {
     res.status(404).send('APK file is currently being prepared. Please try again in a few moments.');
@@ -80,20 +88,24 @@ function serveApkFile(res: Response, downloadFileName = 'AlNoor-Quran-v2.5.0.apk
 
 // Dedicated Android APK file direct download endpoint
 app.get('/api/download/apk', (_req: Request, res: Response) => {
-  serveApkFile(res, 'AlNoor-Quran-v2.5.0.apk');
+  serveApkFile(res, 'AlNoor-Quran-v2.6.0.apk');
 });
 
 // Direct APK endpoints with exact MIME type
 app.get('/AlNoor-Quran.apk', (_req: Request, res: Response) => {
-  serveApkFile(res, 'AlNoor-Quran-v2.5.0.apk');
+  serveApkFile(res, 'AlNoor-Quran-v2.6.0.apk');
 });
 
 app.get('/alnoor-quran.apk', (_req: Request, res: Response) => {
-  serveApkFile(res, 'AlNoor-Quran-v2.5.0.apk');
+  serveApkFile(res, 'AlNoor-Quran-v2.6.0.apk');
+});
+
+app.get('/AlNoor-Quran-v2.6.0.apk', (_req: Request, res: Response) => {
+  serveApkFile(res, 'AlNoor-Quran-v2.6.0.apk');
 });
 
 app.get('/AlNoor-Quran-v2.5.0.apk', (_req: Request, res: Response) => {
-  serveApkFile(res, 'AlNoor-Quran-v2.5.0.apk');
+  serveApkFile(res, 'AlNoor-Quran-v2.6.0.apk');
 });
 
 // Strict allow-list validator for mp3quran audio URLs (prevents arbitrary URL proxying)
