@@ -10,7 +10,6 @@ import { QiblaCompass } from './components/QiblaCompass';
 import { SettingsSection } from './components/SettingsSection';
 import { DeviceWidgetModal } from './components/DeviceWidgetModal';
 import { StandaloneWidgetView } from './components/StandaloneWidgetView';
-import { HomeWidgetsBanner } from './components/HomeWidgetsBanner';
 import { AdhanAlertBanner } from './components/AdhanAlertBanner';
 import { OfflineManagerModal } from './components/OfflineManagerModal';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
@@ -268,14 +267,6 @@ function AppShell() {
             className={activeTab === 'quran' ? 'block' : 'hidden'}
             style={{ display: activeTab === 'quran' ? 'block' : 'none' }}
           >
-            <HomeWidgetsBanner
-              onNavigateTab={handleTabChange}
-              onJumpToQuranPage={(page) => {
-                localStorage.setItem('alnoor_last_page', page.toString());
-                handleTabChange('quran');
-              }}
-              onOpenWidgetModal={() => setShowDeviceWidgetModal(true)}
-            />
             <QuranViewer onOpenOfflineManager={() => setShowOfflineManagerModal(true)} />
           </div>
           <div

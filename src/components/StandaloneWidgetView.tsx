@@ -366,13 +366,18 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
 
       {/* Direct Widget Actions */}
       <div className="w-full max-w-sm mt-3 space-y-2">
-        <button
-          onClick={handlePinShortcut}
-          className="w-full py-2.5 rounded-xl bg-[#8C6819] hover:bg-[#725310] text-white text-xs font-bold shadow-md flex items-center justify-center gap-2 cursor-pointer transition-colors"
-        >
-          <PlusSquare className="w-4 h-4" />
-          <span>إضافة اختصار «{meta.shortName}» إلى الشاشة الرئيسية</span>
-        </button>
+        {typeof window !== 'undefined' &&
+          window.location.protocol !== 'file:' &&
+          !/;\s*wv\)/i.test(navigator.userAgent || '') &&
+          isInstallable && (
+            <button
+              onClick={handlePinShortcut}
+              className="w-full py-2.5 rounded-xl bg-[#8C6819] hover:bg-[#725310] text-white text-xs font-bold shadow-md flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <PlusSquare className="w-4 h-4" />
+              <span>تثبيت اختصار «{meta.shortName}» الآن</span>
+            </button>
+          )}
 
         <div className="grid grid-cols-2 gap-2">
           <button
@@ -393,6 +398,13 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
           </button>
         </div>
 
+        <button
+          onClick={onOpenFullApp}
+          className="w-full py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[#E5C378] text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+        >
+          <span>الرجوع للتطبيق الكامل</span>
+        </button>
+
         {actionMessage && (
           <div className="p-2.5 bg-emerald-500/15 border border-emerald-400/30 rounded-xl text-[11px] text-emerald-200 flex items-start gap-1.5 leading-relaxed">
             <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-300" />
@@ -401,15 +413,21 @@ export const StandaloneWidgetView: React.FC<StandaloneWidgetViewProps> = ({
         )}
       </div>
 
-      {/* Concise Pinned Instructions */}
-      <div className="w-full max-w-sm mt-2.5 p-3 bg-black/30 border border-white/10 rounded-2xl text-center text-[11px] text-[#A89882] space-y-1">
-        <p className="text-[#E5C378] font-semibold">
-          هذه الصفحة مهيأة الآن لتُثبَّت باسم «{meta.shortName}»
-        </p>
-        <p>
-          اضغط زر المشاركة أو القائمة (⋮) ← «إضافة إلى الشاشة الرئيسية»، وسيفتح الاختصار هذا الودجيت مباشرة بدون نت.
-        </p>
-      </div>
+      {/* Browser-only note (hidden inside APK WebView) */}
+      {typeof window !== 'undefined' &&
+        window.location.protocol !== 'file:' &&
+        !/;\s*wv\)/i.test(navigator.userAgent || '') && (
+          <div className="w-full max-w-sm mt-2.5 p-3 bg-black/30 border border-white/10 rounded-2xl text-center text-[11px] text-[#A89882] space-y-1">
+            <p className="text-[#E5C378] font-semibold">
+              وضع ويدجت المتصفح · «{meta.shortName}»
+            </p>
+            <p>
+              {isIOS
+                ? 'لإضافة هذا الودجيت على آيفون، اضغط زر المشاركة في Safari واختر «إضافة إلى الصفحة الرئيسية».'
+                : 'هذا الودجيت مهيأ للعمل كمستقل في المتصفح ويمكن حفظه كصورة أو استخدامه مباشرة بدون نت.'}
+            </p>
+          </div>
+        )}
     </div>
   );
 };
