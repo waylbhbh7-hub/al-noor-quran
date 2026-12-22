@@ -109,10 +109,129 @@ def rewrite_js_for_webview(js_bytes: bytes) -> bytes:
     return js.encode('utf-8')
 
 
+def _encode_utf8_len(val: int) -> bytes:
+    if val >= 0x80:
+        return bytes([0x80 | (val >> 8), val & 0xFF])
+    return bytes([val])
+
+
+def _encode_utf16_len(val: int) -> bytes:
+    if val >= 0x8000:
+        return struct.pack('<HH', 0x8000 | (val >> 16), val & 0xFFFF)
+    return struct.pack('<H', val)
+
+
+def patch_axml_manifest(data: bytes) -> bytes:
+    """
+    Safely patches binary AndroidManifest.xml:
+      1. Fixes the critical launcher typo: android.intent.action.LAUNCHER -> android.intent.category.LAUNCHER
+         (without this, Android installs the APK but disables the Open button and hides the launcher icon).
+      2. Updates versionName to 2.6.0 and versionCode to 26 so Android upgrades cleanly over older installs.
+    """
+    file_type, hdr_size, _file_size = struct.unpack('<HHI', data[0:8])
+    if file_type != 0x0003:
+        raise ValueError(f'Unexpected AXML file type: 0x{file_type:04x}')
+
+    sp_type, sp_hdr, sp_size = struct.unpack('<HHI', data[hdr_size:hdr_size + 8])
+    if sp_type != 0x0001:
+        raise ValueError(f'Unexpected AXML string pool type: 0x{sp_type:04x}')
+
+    str_count, style_count, flags, str_start, style_start = struct.unpack(
+        '<IIIII', data[hdr_size + 8:hdr_size + 28]
+    )
+    if style_count != 0:
+        raise ValueError('AXML style pool patching not expected here')
+
+    is_utf8 = bool(flags & (1 << 8))
+    offsets_pos = hdr_size + sp_hdr
+    offsets = struct.unpack(f'<{str_count}I', data[offsets_pos:offsets_pos + 4 * str_count])
+    str_base = hdr_size + str_start
+
+    strings: list[str] = []
+    for off in offsets:
+        p = str_base + off
+        if is_utf8:
+            u16_len = data[p]; p += 1
+            if u16_len & 0x80:
+                u16_len = ((u16_len & 0x7F) << 8) | data[p]; p += 1
+            byte_len = data[p]; p += 1
+            if byte_len & 0x80:
+                byte_len = ((byte_len & 0x7F) << 8) | data[p]; p += 1
+            strings.append(data[p:p + byte_len].decode('utf-8'))
+        else:
+            u16_len = struct.unpack('<H', data[p:p + 2])[0]; p += 2
+            if u16_len & 0x8000:
+                lo = struct.unpack('<H', data[p:p + 2])[0]; p += 2
+                u16_len = ((u16_len & 0x7FFF) << 16) | lo
+            strings.append(data[p:p + u16_len * 2].decode('utf-16le'))
+
+    # Apply targeted string fixes
+    patched_strings: list[str] = []
+    for s in strings:
+        if s == 'android.intent.action.LAUNCHER':
+            patched_strings.append('android.intent.category.LAUNCHER')
+        elif s in ('2.4.0', '2.5.0'):
+            patched_strings.append('2.6.0')
+        else:
+            patched_strings.append(s)
+
+    # Rebuild string pool bytes cleanly
+    new_offsets: list[int] = []
+    blob = bytearray()
+    for s in patched_strings:
+        new_offsets.append(len(blob))
+        if is_utf8:
+            enc = s.encode('utf-8')
+            u16_chars = len(s.encode('utf-16le')) // 2
+            blob.extend(_encode_utf8_len(u16_chars))
+            blob.extend(_encode_utf8_len(len(enc)))
+            blob.extend(enc)
+            blob.append(0)
+        else:
+            enc = s.encode('utf-16le')
+            blob.extend(_encode_utf16_len(len(enc) // 2))
+            blob.extend(enc)
+            blob.extend(b'\x00\x00')
+
+    # Pad string pool payload to 4-byte boundary
+    while len(blob) % 4 != 0:
+        blob.append(0)
+
+    new_str_start = sp_hdr + 4 * str_count
+    new_sp_size = new_str_start + len(blob)
+    new_sp = bytearray()
+    new_sp.extend(struct.pack('<HHI', 0x0001, sp_hdr, new_sp_size))
+    new_sp.extend(struct.pack('<IIIII', str_count, 0, flags, new_str_start, 0))
+    new_sp.extend(struct.pack(f'<{str_count}I', *new_offsets))
+    new_sp.extend(blob)
+
+    # Copy remaining XML chunks and update manifest versionCode attribute to 26
+    rest = bytearray(data[hdr_size + sp_size:])
+    pos = 0
+    while pos < len(rest):
+        ctype, _chdr, csize = struct.unpack('<HHI', rest[pos:pos + 8])
+        if ctype == 0x0102:  # START_ELEMENT
+            _ns_i, name_i, attr_start, attr_size, attr_count = struct.unpack('<iiHHH', rest[pos + 16:pos + 30])
+            if 0 <= name_i < len(patched_strings) and patched_strings[name_i] == 'manifest':
+                apos = pos + 16 + attr_start
+                for _ in range(attr_count):
+                    _a_ns, a_name, _a_raw, _a_tsize, _a_res0, a_dtype, _a_data = struct.unpack(
+                        '<iiiHBBI', rest[apos:apos + 20]
+                    )
+                    if 0 <= a_name < len(patched_strings) and patched_strings[a_name] == 'versionCode' and a_dtype == 16:
+                        struct.pack_into('<I', rest, apos + 16, 26)
+                    apos += attr_size
+        pos += csize
+
+    new_total = hdr_size + len(new_sp) + len(rest)
+    new_hdr = struct.pack('<HHI', file_type, hdr_size, new_total)
+    return bytes(new_hdr + new_sp + rest)
+
+
 def collect_entries() -> list[tuple[str, bytes, int]]:
     """
     Collect (arcname, data, compress_type) entries:
-    - Android binary files & mipmap icons preserved from BASE_APK
+    - Android binary files & mipmap icons preserved from BASE_APK (with manifest launcher fix)
     - Fresh web assets from DIST_DIR under assets/www/ (excluding APKs & META-INF)
     """
     if not os.path.isfile(BASE_APK):
@@ -126,8 +245,11 @@ def collect_entries() -> list[tuple[str, bytes, int]]:
             name = info.filename
             if name.startswith('assets/www/') or name.startswith('META-INF/'):
                 continue
+            file_data = base_zip.read(name)
+            if name == 'AndroidManifest.xml':
+                file_data = patch_axml_manifest(file_data)
             compress = zipfile.ZIP_STORED if name == 'resources.arsc' else zipfile.ZIP_DEFLATED
-            entries.append((name, base_zip.read(name), compress))
+            entries.append((name, file_data, compress))
 
     # Walk dist/ for fresh web assets
     for dirpath, _dirnames, filenames in os.walk(DIST_DIR):
@@ -327,6 +449,17 @@ def verify_signed_apk(apk_path: str, cert_pem: str, pub_pem: str, expected_js_na
         nested = [n for n in names if n.lower().endswith('.apk')]
         if nested:
             raise ValueError(f'Unexpected nested APK(s): {nested}')
+
+        # Verify AndroidManifest.xml has the real android.intent.category.LAUNCHER entry
+        manifest_bin = zf.read('AndroidManifest.xml')
+        cat_utf16 = 'android.intent.category.LAUNCHER'.encode('utf-16le')
+        cat_utf8 = b'android.intent.category.LAUNCHER'
+        bad_utf16 = 'android.intent.action.LAUNCHER'.encode('utf-16le')
+        bad_utf8 = b'android.intent.action.LAUNCHER'
+        if bad_utf16 in manifest_bin or bad_utf8 in manifest_bin:
+            raise ValueError('AndroidManifest.xml still contains broken android.intent.action.LAUNCHER!')
+        if cat_utf16 not in manifest_bin and cat_utf8 not in manifest_bin:
+            raise ValueError('AndroidManifest.xml is missing android.intent.category.LAUNCHER!')
 
         # Verify resources.arsc is STORED and 4-byte aligned
         arsc_info = zf.getinfo('resources.arsc')
